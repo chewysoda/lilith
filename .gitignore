@@ -1,0 +1,11 @@
+# your conversations and local settings: private, never commit
+chats/
+config.json
+# has SearXNG's secret_key
+searxng/settings.yml
+
+# the old copy-the-file backups (git does this job now)
+app.backup.mjs
+app.before-*.mjs
+
+node_modules/

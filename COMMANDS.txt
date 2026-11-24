@@ -1,0 +1,165 @@
+LILITH - COMMANDS CHEAT SHEET
+==================================
+
+OPENING IT
+----------
+  Double-click   lilith.cmd   (opens in its own Windows Terminal window)
+  PowerShell     & "$HOME\lilith\lilith.cmd"
+  Same window    node "$HOME\lilith\app.mjs"
+  Close          /quit   or   Ctrl+C with an empty input box
+
+
+CHAT COMMANDS (type in the input box, Tab completes)
+----------------------------------------------------
+  /models              List installed models (✦ = current one)
+  /model <number>      Switch model by its number in /models, e.g. /model 3
+  /model <name>        Switch by name or part of it, e.g. /model gemma
+  /model               Show the current model
+                       (switching unloads other models to free VRAM)
+
+  /new   (/clear)      Start a fresh conversation (the old one stays in /chats)
+  /chats               Chat manager (Ctrl+O): open, rename, delete, search, export, copy
+  /rename <title>      Rename this chat
+  /prev  (/back)       Go back to the previous (older) chat   (Ctrl+PgUp or Alt+Up)
+  /next                Go to the next (newer) chat            (Ctrl+PgDn or Alt+Down)
+                       The start screen also lists your previous chats: click one to open it.
+  /settings  (/set)    Settings panel (Ctrl+S): model, context, memory, system prompt,
+                       thinking, temperature/top p/top k/repeat penalty, max reply length,
+                       keep model loaded, web, look, open last chat on start
+
+  /system <text>       Set a system prompt, e.g. /system answer briefly
+  /system              Show the current system prompt
+  /system off          Remove it
+
+  /think on            Force thinking on
+  /think off           No thinking (much faster)
+  /think auto          Model's default (use this if you get "does not support thinking")
+
+  /search <question>   Search the web first, then answer
+  @file.txt            Attach a file in any message, e.g.  explain @app.mjs
+  @"C:\my folder\x.png"  Paths with spaces go in quotes. Or just drag a file into the window.
+                       Text files go to the model; images go to vision models (gemma4...)
+  /attach <file>       Same, puts the file in your next message
+  /find <text>         Find in this chat: matches glow gold. F3 next, Shift+F3 back, Esc clears
+  /continue            Keep going where the last reply stopped
+  /shorter  /simpler   Redo the last reply shorter, or simpler
+  /explain [what]      Go deeper on the last reply (or on what you name)
+  /translate <lang>    Translate the last reply, e.g. /translate hindi
+  /tldr                One-line summary of the last reply
+  /summarize           Bullet-point summary of the whole chat
+  ?<question>          Same thing, e.g. ?gold price today in india
+  /web on              Model decides when to go online (default)
+  /web always          Search the web on every message
+  /web off             No internet
+  /web                 Toggle
+
+  /ctx <tokens>        Set context window, e.g. /ctx 8192 or /ctx 32k
+  /ctx auto            Use the model's default (usually 4096)
+  /ctx                 Open the context picker (also Alt+C, or click "ctx 16k ▾" above the input)
+  /temp <0-2>          Set temperature, e.g. /temp 0.7  (/temp auto = model default)
+  /temp                Open the temperature picker (also Alt+T, or click "temp ▾")
+                       In a picker: Up/Down choose, Enter apply, Esc close
+
+  /retry               Ask the last question again (or Ctrl+R)
+  /edit                Take back your last message to change it
+  /undo                Remove your last message and its reply
+
+  /copy                Copy the last reply to the clipboard
+  /copy code           Copy just the last code block
+  /copy all            Copy the whole chat as Markdown
+  /copy pick           Pick any message to copy (Ctrl+Y)
+  /save                Save the chat as Markdown in chats\
+  /resume              Open your last chat again (every chat is saved after every reply)
+  /glass on|off        See-through background (toggles with no argument)
+  /mascot her|classic  Pick the mascot (toggles with no argument)
+  /sass on|off         The model answers in her voice too (swears)
+  /mouse               Turn mouse-wheel scrolling on/off
+  (Settings has "Ding when a long reply is done": a bell after replies over 15 s)
+  /help  (/?)          Show commands in the app
+  /bye  (/gn)          Say goodbye: she sends you off with a line, then the app closes
+  /quit  (/exit, /q)   Close the app right away
+
+  Tip: pasting a link in a message makes it read the page (up to 3 links).
+
+
+KEYBOARD SHORTCUTS
+------------------
+  Sending / stopping
+    Enter                 Send
+    Alt+Enter, Ctrl+J     New line
+    Esc                   Stop the reply (or clear the input)
+    Ctrl+C                Stop reply > clear input > quit
+    Ctrl+D                Quit (empty input)
+
+  Editing
+    Left / Right          Move one character
+    Ctrl+Left / Right     Move one word
+    Home / End            Start / end of input
+    Ctrl+W, Alt+Bksp      Delete previous word
+    Ctrl+U                Clear input
+    Up / Down             Previous / next sent message
+    Tab                   Complete a /command
+
+  Panels (Esc closes, Up/Down or the mouse wheel moves, click picks)
+    Ctrl+O                Chats: Enter open, N new, R rename, D delete (press D twice),
+                          / search titles and text, E export .md, C copy as Markdown,
+                          Space mark/unmark, A mark all shown (again unmarks),
+                          D with chats marked deletes all of them (press D twice), Esc unmarks
+    Ctrl+S                Settings: Left/Right change, Enter edit or pick, R reset
+    Ctrl+Y                Copy: Enter copy message, C its code, 1-9 one code block,
+                          T its thinking, A whole chat, E put a reply in the input box
+
+  Scrolling / display
+    PgUp / PgDn           Scroll a page
+    Ctrl+Home / Ctrl+End  Jump to the top / bottom of the chat
+    Ctrl+Up/Down          Scroll 3 lines (Shift+Up/Down also works)
+    Ctrl+T                Show / hide the model's thinking
+    Ctrl+L                Redraw the screen
+    Ctrl+R                Retry the last question
+    Shift+drag            Select text while mouse mode is on
+
+  Mascot
+    Ctrl+P                Pat her
+    Ctrl+G                Toggle her glasses
+
+
+OLLAMA (run in any PowerShell window)
+-------------------------------------
+  ollama list           Show installed models
+  ollama ps             Show loaded models and GPU/CPU split
+  ollama pull <name>    Download a model (then /models in the app)
+  ollama rm <name>      Delete a model
+  ollama stop <name>    Unload a model from VRAM
+  ollama serve          Start Ollama if it's offline
+
+
+SEARXNG (better web search, needs Docker Desktop running)
+---------------------------------------------------------
+  First-time setup:
+    docker run -d --name searxng --restart unless-stopped -p 127.0.0.1:8888:8080 -v "$HOME\lilith\searxng:/etc/searxng" -e SEARXNG_BASE_URL=http://127.0.0.1:8888/ searxng/searxng:latest
+
+  docker stop searxng     Stop it
+  docker start searxng    Start it again
+  docker rm -f searxng    Remove it (re-run setup to update)
+  Check it: open http://127.0.0.1:8888 in a browser
+
+
+OTHER
+-----
+  Update mascot art:     cd $HOME\lilith ; node sync-sprites.mjs
+  Test render:           $env:COLS=150; $env:ROWS=44; node app.mjs --snapshot "hi"
+
+
+QUICK FIXES
+-----------
+  Slow replies           /think off, smaller model, or /ctx 8192
+  Won't search           start the message with ?  or  /web always
+  Forgets the chat       /new  or raise /ctx
+  Mouse wheel broken     /mouse  (then use PgUp/PgDn)
+  Screen glitchy         Ctrl+L
+
+CLAUDE MODELS
+  claude:opus, claude:sonnet, claude:haiku appear in /models and the model picker (Ctrl+S).
+  They run through Claude Code (claude -p) on your Claude login: no API key, uses your plan.
+  FULL ACCESS: Claude reads/edits files and runs commands in the folder lilith runs in, without asking.
+  It searches the web with its own tools. Each chat keeps its own Claude conversation.

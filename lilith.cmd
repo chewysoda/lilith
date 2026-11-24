@@ -1,0 +1,9 @@
+@echo off
+rem Opens Lilith in her own maximized Windows Terminal window, using the "lilith" profile.
+set "NODE=node"
+where node >nul 2>nul || set "NODE=%LOCALAPPDATA%\hermes\node\node.exe"
+where wt >nul 2>nul && (
+  start "" wt -w new -M new-tab -p "lilith" --title "lilith" --suppressApplicationTitle "%NODE%" "%~dp0app.mjs"
+  exit /b
+)
+"%NODE%" "%~dp0app.mjs"
