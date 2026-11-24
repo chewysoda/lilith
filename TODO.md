@@ -1,29 +1,38 @@
 # lilith to-do
 
-Made 2026-11-25, after adding the tabs and the Claude usage and context meters. Most important first.
+Made 2026-11-25. Most important first.
+
+## Done (2026-11-25)
+
+- [x] Put the folder in git (`.gitignore` keeps out chats/, config.json, searxng/settings.yml and the old `app.before-*.mjs` backups)
+- [x] Background replies: switch tabs while one is answering. Spinner `◐` while working, `●` when it finished unseen
+- [x] Claude speed counts only the time tokens were streaming (was tool time too: 5–20 tok/s → ~140 tok/s)
+- [x] Show when Claude Code compacts (`⇣ context compacted · 34.4k → 11.9k`), for both /compact and auto
+- [x] `/perm bypass|edits|plan|ask` permission modes for the Claude tab, with refused actions listed
+- [x] Local tabs' context: 128k → 32k in config.json
+- [x] The `chats` row no longer gets cut off (the Claude panel shows `perms` there)
+- [x] A tab whose model was removed from Ollama falls back to one that exists
+- [x] Claude tab: live status line and thinking timer by default, syntax-coloured code, red/green edit diffs, aligned tables
+- [x] Claude tab: every Claude Code slash command works (`//name` forces Claude Code's version)
 
 ## Fix
 
-- [ ] **Put this folder in git.** There are 12 `app.before-*.mjs` backups (about 1.7 MB) standing in for version control. Run `git init`, commit, and delete the backups.
-- [ ] **Test the tabs in a real terminal.** Clicking a tab, middle-clicking to close, the `+` button, and Alt+1–9 / Alt+N / Alt+W / Alt+U have only been checked by reading the code. The snapshot renders can't press keys.
-- [ ] **Background replies.** You can't switch tabs while a reply is running. `send()`, `claudeReply()` and `saveSession()` all write to the open chat's globals (`msgs`, `chat`), so each reply needs to carry its own tab and save into it.
-- [ ] **Claude "speed" is misleading.** tok/s is output tokens divided by the whole API time, including tool calls and thinking, so a reply that ran tools looks slow (5–20 tok/s). Time only the text stream, or hide speed in the Claude tab.
-- [ ] **Show when Claude Code compacts.** After an auto-compact the context meter suddenly drops with no explanation. Catch the compact event in the stream and add a note such as "context compacted 820k → 60k".
-- [ ] **The Claude tab runs with `bypassPermissions`.** Claude edits files and runs commands in lilith's folder without asking. Add a setting for a safer mode (`acceptEdits`, or read-only tools) and show the current mode in the panel.
-- [ ] **The `chats` row gets cut off** in the Claude tab when the window is short. Let the portrait shrink a row, or merge `session` and `chats` into one row.
-- [ ] **Local tabs default to a 128k context** (`ctx: 131072` in config.json). On a 12 GB laptop GPU that spills to the CPU and crawls. Set it back to 16k–32k.
-- [ ] **A tab's model can disappear.** Only the open tab falls back when its Ollama model is removed. Check every tab's model when a tab is opened.
+- [ ] **Test it in a real terminal.** Clicking tabs, middle-click, `+`, and Alt+1–9 / N / W / U are only checked in snapshot renders, which can't press keys.
+- [ ] **The first Claude message of a fresh install** doesn't know Claude Code's command list yet, so an unknown `/thing` gets passed to Claude instead of being rejected. It fixes itself after one reply. A startup call to fetch the list would close the gap.
+- [ ] **The mascot reacts to background tabs.** She says "thinking…" for a reply in a tab you're not looking at. She should only react to the open tab, plus the "tab N is done" line.
+- [ ] **Interactive Claude Code commands** (`/doctor` and some skills) ask questions with numbered choices. Answering works by typing the number, but there's no picker.
 
 ## Add
 
-- [ ] **Usage across all chats.** The cost and reply count are per chat. Add a daily or weekly total to `/usage`.
-- [ ] **Refresh limits without sending a message.** Plan limits only update when Claude answers. A `/usage refresh` could make a tiny Haiku call to get fresh numbers (it uses a little of your plan).
-- [ ] **A tab bar menu.** Right-click a tab to rename it, change its model, or duplicate it into a new tab.
-- [ ] **Remember half-typed messages across restarts.** Each tab keeps its draft only while lilith is running.
-- [ ] **Document the test hooks.** Snapshot mode now takes `TABS=n` and `TAB=n`. Add them to the README's testing notes.
+- [ ] **Usage across all chats:** a daily or weekly total in `/usage`, not just per chat.
+- [ ] **Refresh limits without a message:** `/usage refresh` makes a tiny Haiku call for fresh numbers.
+- [ ] **A tab menu:** right-click a tab to rename it, change its model, or duplicate it.
+- [ ] **Remember half-typed messages across restarts.**
+- [ ] **Line numbers in edit diffs,** read from the tool result like Claude Code shows them.
+- [ ] **Document the test hooks** in the README: `TABS`, `TAB`, `BG`, `BACK`, `PROMPT2`, `FG`.
 
 ## Outside the app (Claude Code setup)
 
-- [ ] **GitHub MCP:** restart Claude Code so it picks up `GITHUB_PERSONAL_ACCESS_TOKEN`. If you log out of `gh` or refresh its login, copy the new token over.
-- [ ] **TouchDesigner MCP:** open TouchDesigner with its MCP webserver component loaded before starting Claude Code.
-- [ ] **Slack, Notion, Linear and the others:** authorize them with `/mcp` if you actually use them.
+- [ ] **GitHub MCP:** restart Claude Code so it picks up `GITHUB_PERSONAL_ACCESS_TOKEN`.
+- [ ] **TouchDesigner MCP:** open TouchDesigner with its MCP webserver component loaded first.
+- [ ] **Slack, Notion, Linear and the others:** authorize them with `/mcp` if you use them.

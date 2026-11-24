@@ -181,7 +181,17 @@ The tabs sit in the top border of the chat box. **Tab 1 is always Claude** (gold
 
 **Usage and context in the Claude tab.** The `ctx` and `temp` chips change into meters: `ctx 36k/1M · 4%` (this chat's context, from Claude Code's own token counts) and `5h 31% · 7d 16%` (your plan's 5-hour and 7-day limits). They turn gold at 70% and red at 90%. The side panel shows the same numbers with bars and reset countdowns, plus the session's reply count and its API-equivalent cost (your plan covers it). Click a meter, press **Alt+U**, or type `/usage` for the full breakdown. Claude Code reports the limits with every reply, so they're as of Claude's last answer. Once a reset time passes they show as fresh. At 80% context you get a single warning, because Claude Code compacts the conversation on its own soon after.
 
-You can't switch tabs while a reply is still coming in. Press Esc first. Your tabs are remembered. With "open last chat on start" turned on, each tab reopens its chat too.
+**Replies keep running in the background.** Switch tabs whenever you like. A tab that's still working shows a spinner (`◐`). One that finished while you were somewhere else shows `●` until you open it, and she tells you which tab is done.
+
+**The Claude tab, like Claude Code:**
+
+- **Status line while it works:** `✻ thinking… (12.4s · ↓ 1.2k tokens · esc to interrupt)`. It changes to *running bash*, *writing* and so on as Claude works. It's on by default in the Claude tab.
+- **Thinking time on every reply:** `✻ thought for 3.1s · ~405 tokens`, even when Claude doesn't stream the thinking text. Ctrl+T shows the text when there is some.
+- **Edits show as diffs:** every Edit, Write and MultiEdit gets red `−` and green `+` rows under its step, up to 14 lines each.
+- **Code blocks are syntax-coloured** in every tab: JS/TS, Python, shell, PowerShell, Rust, Go, C-family, CSS, HTML, YAML/TOML, SQL, Lua, Ruby. ` ```diff ` blocks get red and green rows. Markdown tables are lined up in columns.
+- **Every Claude Code command works:** `/compact`, `/context`, `/cost`, `/init`, `/review`, your skills and plugin commands. Tab completes them and the hint line lists them. Lilith's own command wins a name clash, and `//name` forces Claude Code's version (`//model`, `//help`, `//usage`). `/clear` is the same as `/new`. The four terminal-only ones (`/doctor`, `/color`, `/focus`, `/reload-plugins`) say so instead of failing.
+- **Compaction is shown:** when the context gets compacted, by `/compact` or on its own, the reply says `⇣ context compacted · 34.4k → 11.9k tokens`.
+- **`/perm` sets what Claude may do without asking:** `bypass` (the default, no questions), `edits`, `plan` or `ask`. In `edits` and `ask`, anything refused is listed under the reply. The current mode is shown in the side panel. Your tabs are remembered. With "open last chat on start" turned on, each tab reopens its chat too.
 
 ### Sending and stopping
 

@@ -564,24 +564,69 @@ function claudeStep(tool, input = {}) {
   return { name: tool, tool, arg: oneLine(String(arg)).slice(0, 160) }
 }
 
-// one reply from Claude, streamed into msg like an Ollama reply
-function claudeReply(prompt, msg, system) {
+// Claude Code's permission modes, as /perm names them. bypass = no questions (the old behaviour);
+// edits = file edits allowed, risky commands refused; plan = it only reads and plans; ask = anything
+// that needs permission is refused (headless mode can't ask you), and lilith lists what was refused.
+const PERM_MODES = { bypass: 'bypassPermissions', edits: 'acceptEdits', plan: 'plan', ask: 'default' }
+const permName = () => Object.keys(PERM_MODES).find(k => PERM_MODES[k] === cfg.claudePerm) || 'bypass'
+
+// a few lines of what an Edit / Write / MultiEdit does, shown under its step like Claude Code's diff
+const DIFF_MAX = 14
+function editDiff(tool, input = {}) {
+  const lines = s => String(s ?? '').replace(/\r/g, '').split('\n')
+  const lang = langOf(input.file_path || input.notebook_path || '')
+  let rows = []
+  if (tool === 'Write') rows = lines(input.content).map(s => ['+', s])
+  else if (tool === 'Edit') rows = [...lines(input.old_string).map(s => ['-', s]), ...lines(input.new_string).map(s => ['+', s])]
+  else if (tool === 'MultiEdit') for (const e of input.edits || []) rows.push(...lines(e.old_string).map(s => ['-', s]), ...lines(e.new_string).map(s => ['+', s]))
+  else return null
+  const add = rows.filter(r => r[0] === '+').length, del = rows.filter(r => r[0] === '-').length
+  return { lang, add, del, rows: rows.slice(0, DIFF_MAX).map(([k, s]) => [k, s.slice(0, 400)]), more: Math.max(0, rows.length - DIFF_MAX) }
+}
+
+// one reply from Claude, streamed into msg like an Ollama reply.
+// asCommand: prompt is a Claude Code slash command (/compact, /context, a skill…). Headless mode only
+// runs those when they're the -p argument; piped in, they'd reach the model as plain text.
+function claudeReply(prompt, msg, system, ch = chat, asCommand = false) {
   return new Promise((resolve, reject) => {
-    const args = ['-p', '--model', msg.model.slice(7), '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--permission-mode', 'bypassPermissions']
+    const args = ['-p', ...(asCommand ? [prompt] : []), '--model', msg.model.slice(7), '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+      '--permission-mode', cfg.claudePerm || 'bypassPermissions']
     if (system) args.push('--append-system-prompt', system)
-    if (chat.claude?.sid) args.push('--resume', chat.claude.sid)
+    if (ch.claude?.sid) args.push('--resume', ch.claude.sid)
     const child = spawn(CLAUDE_BIN, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], cwd: process.cwd() })
     const onAbort = () => { try { child.kill() } catch {} }
-    gen.ctrl.signal.addEventListener('abort', onAbort, { once: true })
-    let buf = '', err = '', result = null
+    msg.g.ctrl.signal.addEventListener('abort', onAbort, { once: true })
+    let buf = '', err = '', result = null, localOut = ''
     const byId = new Map()
+    // speed: time spent actually streaming tokens (gaps over 1.5s are tools running or waiting, not generating)
+    const tick = () => { const now = Date.now(); if (msg.lastDelta && now - msg.lastDelta < 1500) msg.streamMs = (msg.streamMs || 0) + now - msg.lastDelta; msg.lastDelta = now }
+    const thinkDone = () => { if (msg.thinkStart && !msg.thinkEnd) msg.thinkEnd = Date.now() }
     const line = raw => {
       let j
       try { j = JSON.parse(raw) } catch { return }
       // keep the chat's running totals (ctx, window, cost) when the session id comes back
-      if (j.session_id && j.type === 'system' && j.subtype === 'init') { chat.claude = { ...chat.claude, sid: j.session_id }; msg.claudeModel = j.model }
+      if (j.session_id && j.type === 'system' && j.subtype === 'init') {
+        ch.claude = { ...ch.claude, sid: j.session_id }; msg.claudeModel = j.model
+        // the slash commands this Claude Code has (skills and plugins included), for hints and routing
+        if (Array.isArray(j.slash_commands) && j.slash_commands.join() !== (cfg.claudeCommands || []).join()) {
+          cfg.claudeCommands = j.slash_commands; cfg.claudeTerminalCommands = j.terminal_slash_commands || []
+          if (!SNAPSHOT) saveCfg()
+        }
+      }
       if (j.type === 'rate_limit_event') saveClaudeLimits(j.rate_limit_info)
+      // thinking that isn't streamed as text still reports its size: start the clock on it
+      if (j.type === 'system' && j.subtype === 'thinking_tokens') {
+        if (!msg.thinkStart) msg.thinkStart = Date.now()
+        msg.thinkTok = (msg.thinkTokDone || 0) + (j.estimated_tokens || 0)
+        if (msg.g.phase !== 'think') say(sass(HER.thinking, '✧ thinking…'))
+        msg.g.phase = 'think'; lastTokTick = t
+      }
+      // Claude Code squeezed the conversation (/compact, or on its own when the context is nearly full)
+      if (j.type === 'system' && j.subtype === 'compact_boundary') {
+        const cm = j.compact_metadata || {}
+        msg.compact = { trigger: cm.trigger || 'auto', pre: cm.pre_tokens || 0, post: cm.post_tokens || 0 }
+        ch.claude = { ...ch.claude, ctx: cm.post_tokens || ch.claude?.ctx, warned: false }
+      }
       // context = what the main conversation sent on its latest API call, plus what came back
       // (subagents have a parent_tool_use_id and their own context, so they don't count)
       if (j.type === 'assistant' && !j.parent_tool_use_id && j.message?.usage) {
@@ -592,39 +637,50 @@ function claudeReply(prompt, msg, system) {
       if (j.type === 'stream_event') {
         const ev = j.event || {}
         if (ev.type === 'content_block_start' && ev.content_block?.type === 'text' && msg.content && !msg.content.endsWith('\n\n')) msg.content += '\n\n'
+        if (ev.type === 'message_stop') msg.thinkTokDone = msg.thinkTok || 0
         if (ev.type === 'content_block_delta') {
+          tick()
           const d = ev.delta || {}
           if (d.type === 'thinking_delta' && d.thinking) {
             if (!msg.thinkStart) msg.thinkStart = Date.now()
-            if (gen.phase !== 'think') say(sass(HER.thinking, '✧ thinking…'))
+            if (msg.g.phase !== 'think') say(sass(HER.thinking, '✧ thinking…'))
             msg.thinking += d.thinking
-            gen.phase = 'think'; lastTokTick = t
+            msg.g.phase = 'think'; lastTokTick = t
           }
           if (d.type === 'text_delta' && d.text) {
             if (!msg.firstTok) msg.firstTok = Date.now()
-            if (gen.phase !== 'answer') say(sass(HER.answer, pick(['okay, here goes~', 'got it ♡', 'listen to this~'])))
-            if (msg.thinkStart && !msg.thinkEnd) msg.thinkEnd = Date.now()
+            if (msg.g.phase !== 'answer') say(sass(HER.answer, pick(['okay, here goes~', 'got it ♡', 'listen to this~'])))
+            thinkDone()
             msg.content += d.text
             msg.chunks++
-            gen.phase = 'answer'; lastTokTick = t
+            msg.g.phase = 'answer'; lastTokTick = t
           }
         }
       } else if (j.type === 'assistant') {
         for (const c of j.message?.content || []) {
           if (c.type !== 'tool_use' || byId.has(c.id)) continue
+          thinkDone()
           const step = { ...claudeStep(c.name, c.input), status: 'running', info: '' }
+          const diff = editDiff(c.name, c.input)
+          if (diff) step.diff = diff
           byId.set(c.id, step)
           msg.steps.push(step)
-          gen.phase = 'tool'; lastTokTick = t
+          msg.g.phase = 'tool'; msg.g.tool = c.name; lastTokTick = t
           say(step.name === 'web_search' ? sass(HER.search, 'searching the web~ ⌕') : step.name === 'fetch_url' ? sass(HER.reading(step.arg || 'a page'), `reading ${step.arg}…`) : `${step.tool.toLowerCase()}… ⚙`)
         }
       } else if (j.type === 'user') {
-        for (const c of j.message?.content || []) {
+        const content = j.message?.content
+        // a local command's output (/compact, /cost…) comes back as a replayed user message
+        if (typeof content === 'string') {
+          const m = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(content)
+          if (m) localOut += m[1].trim() + '\n'
+        }
+        for (const c of Array.isArray(content) ? content : []) {
           const step = c.type === 'tool_result' && byId.get(c.tool_use_id)
           if (!step) continue
           step.status = c.is_error ? 'error' : 'done'
           const text = Array.isArray(c.content) ? c.content.map(x => x.text || '').join(' ') : String(c.content ?? '')
-          step.info = c.is_error ? oneLine(text).slice(0, 80) : text ? `${kfmt(text.length)} chars` : ''
+          step.info = c.is_error ? oneLine(text).slice(0, 80) : step.diff ? `+${step.diff.add} −${step.diff.del}` : text ? `${kfmt(text.length)} chars` : ''
         }
       } else if (j.type === 'result') result = j
     }
@@ -636,30 +692,37 @@ function claudeReply(prompt, msg, system) {
     child.stderr.on('data', d => { err += d })
     child.on('error', e => reject(new Error(`couldn't start claude (${CLAUDE_BIN}): ${e.message}`)))
     child.on('close', code => {
-      gen?.ctrl.signal.removeEventListener('abort', onAbort)
+      msg.g?.ctrl.signal.removeEventListener('abort', onAbort)
       if (buf.trim()) line(buf.trim())
-      if (gen?.ctrl.signal.aborted) return reject(Object.assign(new Error('stopped'), { name: 'AbortError' }))
+      thinkDone()
+      if (msg.g?.ctrl.signal.aborted) return reject(Object.assign(new Error('stopped'), { name: 'AbortError' }))
       if (!result) return reject(new Error(oneLine(err).slice(0, 300) || `claude exited with code ${code}`))
       if (result.is_error) return reject(new Error(String(result.result || result.subtype || 'claude failed').slice(0, 300)))
+      // a command's answer may not stream (/context, /cost): take the final text, or the command's own output
+      if (!msg.content.trim()) msg.content = String(result.result || '').trim() || localOut.trim()
       const u = result.usage || {}
       // the window size comes from the main model's entry (subagents may run on another model)
       const mu = result.modelUsage || {}
       const main = mu[msg.claudeModel] || Object.values(mu).sort((a, b) => (b.contextWindow || 0) - (a.contextWindow || 0))[0]
-      const window = main?.contextWindow || chat.claude?.window || cfg.claudeWindows?.[msg.model] || null
+      const window = main?.contextWindow || ch.claude?.window || cfg.claudeWindows?.[msg.model] || null
       if (window) { cfg.claudeWindows = { ...cfg.claudeWindows, [msg.model]: window }; if (!SNAPSHOT) saveCfg() }
       // before: input tokens of every tool round added up, which made the context look far too big
-      const ctx = msg.claudeCtx || (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0)
+      // a command like /context makes no API call: nothing counted, so the context stays what it was
+      const ctx = msg.compact && !msg.claudeCtx ? msg.compact.post
+        : msg.claudeCtx || (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0) || ch.claude?.ctx || 0
       msg.stats = {
-        eval_count: u.output_tokens || 0, eval_duration: (result.duration_api_ms || result.duration_ms || 1) * 1e6,
+        // tok/s over the time tokens were streaming, not the whole reply with its tool calls
+        eval_count: u.output_tokens || 0, eval_duration: (msg.streamMs > 300 ? msg.streamMs : result.duration_api_ms || result.duration_ms || 1) * 1e6,
         prompt_eval_count: ctx - (msg.claudeOut || 0), ctx, window,
       }
       msg.cost = result.total_cost_usd
       msg.turns = result.num_turns
-      const c = chat.claude || {}
-      chat.claude = { ...c, ctx, window, cost: (c.cost || 0) + (result.total_cost_usd || 0), turns: (c.turns || 0) + 1 }
+      msg.denied = (result.permission_denials || []).map(d => `${d.tool_name}${d.tool_input?.command ? ': ' + oneLine(d.tool_input.command).slice(0, 60) : d.tool_input?.file_path ? ': ' + basename(d.tool_input.file_path) : ''}`)
+      const c = ch.claude || {}
+      ch.claude = { ...c, ctx, window, cost: (c.cost || 0) + (result.total_cost_usd || 0), turns: (c.turns || 0) + 1 }
       resolve()
     })
-    child.stdin.end(prompt)
+    child.stdin.end(asCommand ? '' : prompt)
   })
 }
 
@@ -1066,11 +1129,11 @@ async function fetchPage(url, signal) {
   return page
 }
 const hostPath = url => { try { const u = new URL(url); return (u.hostname.replace(/^www\./, '') + u.pathname).replace(/\/$/, '') } catch { return url } }
-async function runTool(tc, step, signal) {
+async function runTool(tc, step, signal, g = gen) {
   const name = tc.function?.name
   let args = tc.function?.arguments || {}
   if (typeof args === 'string') { try { args = JSON.parse(args) } catch { args = { query: args, url: args } } }
-  const question = gen?.question || ''
+  const question = g?.question || ''
   try {
     if (name === 'web_search') {
       const q = String(args.query || args.q || '').trim()
@@ -1105,7 +1168,7 @@ async function runTool(tc, step, signal) {
     }
     throw new Error(`unknown tool ${name}`)
   } catch (e) {
-    if (e.name === 'AbortError' && gen?.ctrl.signal.aborted) throw e
+    if (e.name === 'AbortError' && g?.ctrl.signal.aborted) throw e
     step.status = 'error'
     step.info = e.name === 'TimeoutError' || e.name === 'AbortError' ? 'timed out' : String(e.message || e).replace(/^fetch failed$/, 'could not connect')
     return `Error: ${step.info}`
@@ -1113,7 +1176,7 @@ async function runTool(tc, step, signal) {
 }
 
 // ---------------------------------------------------------------- chat state
-const msgs = [] // {role: 'user'|'assistant'|'note', content, thinking, model, stats, error, stopped}
+let msgs = [] // the open tab's messages (each tab has its own array) {role: 'user'|'assistant'|'note', content, thinking, model, stats, error, stopped}
 let gen = null
 let scroll = 0
 let lastInput = Date.now()
@@ -1131,19 +1194,20 @@ const chatFile = id => join(CHAT_DIR, `chat-${id}.json`)
 const newChatId = () => new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6)
 const oneLine = s => (s || '').replace(/\s+/g, ' ').trim()
 const titleOf = list => trunc(oneLine(list.find(m => m.role === 'user')?.content) || 'new chat', 60)
-const slimMsgs = list => list.filter(m => m.role !== 'note').map(({ role, content, thinking, model, time, start, end, stats, steps, answer, stopped, error, opts, attach }) =>
-  ({ role, content, thinking, model, time, start, end, stats: stats && { eval_count: stats.eval_count, eval_duration: stats.eval_duration }, steps, answer, stopped, error, opts, attach }))
+const slimMsgs = list => list.filter(m => m.role !== 'note').map(({ role, content, thinking, model, time, start, end, stats, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost }) =>
+  ({ role, content, thinking, model, time, start, end, stats: stats && { eval_count: stats.eval_count, eval_duration: stats.eval_duration }, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost }))
 function writeChat(data) { mkdirSync(CHAT_DIR, { recursive: true }); writeFileSync(chatFile(data.id), JSON.stringify(data)) }
 function readChat(id) { try { return JSON.parse(readFileSync(chatFile(id), 'utf8')) } catch { return null } }
-function saveSession() {
+// saves the open chat, or (from a reply that finished in the background) the chat it belongs to
+function saveSession(list = msgs, ch = chat, model = cfg.model) {
   if (SNAPSHOT) return // test renders never touch your chats
-  const slim = slimMsgs(msgs)
+  const slim = slimMsgs(list)
   if (!slim.length) return
-  if (!chat.id) { chat.id = newChatId(); chat.created = Date.now() }
-  if (!chat.titleSet) chat.title = titleOf(msgs)
+  if (!ch.id) { ch.id = newChatId(); ch.created = Date.now() }
+  if (!ch.titleSet) ch.title = titleOf(list)
   try {
-    writeChat({ ...chat, saved: Date.now(), model: cfg.model, msgs: slim }); recent = null
-    if (cfg.lastChat !== chat.id) { cfg.lastChat = chat.id; saveCfg() }
+    writeChat({ ...ch, saved: Date.now(), model, msgs: slim }); recent = null
+    if (ch === chat && cfg.lastChat !== ch.id) { cfg.lastChat = ch.id; saveCfg() }
     saveTabs()
   } catch {}
 }
@@ -1273,13 +1337,16 @@ function saveTabs() {
 }
 // park the open tab's state in tabs[]
 function stashTab() {
-  Object.assign(tabs[tabIdx], { msgs: msgs.slice(), chat, scroll, input, cur, ctx: info.ctx, model: cfg.model })
+  Object.assign(tabs[tabIdx], { msgs, chat, scroll, input, cur, ctx: info.ctx, model: cfg.model, gen })
 }
 // bring tab i into the chat globals
 function loadTab(i) {
   const tb = tabs[i]
+  // its model was removed from Ollama since: fall back to one that's there
+  const locals = info.models.filter(m => !m.claude)
+  if (tb.kind === 'chat' && locals.length && !locals.some(m => m.name === tb.model)) tb.model = locals.some(m => m.name === cfg.chatModel) ? cfg.chatModel : locals[0].name
   tabIdx = i
-  msgs.length = 0; msgs.push(...tb.msgs)
+  msgs = tb.msgs; gen = tb.gen || null; tb.unread = false // a reply still running there comes back with it
   chat = tb.chat; scroll = tb.scroll; input = tb.input; cur = tb.cur; info.ctx = tb.ctx
   histIdx = -1; find = null; pop = null
   cfg.model = tb.model
@@ -1289,13 +1356,11 @@ function loadTab(i) {
 }
 function switchTab(i) {
   if (!tabs[i] || i === tabIdx) return
-  if (gen) { note('still answering. esc stops it first, then switch tabs.', true); return }
-  stashTab(); loadTab(i)
+  stashTab(); loadTab(i) // a reply keeps running in the tab you leave
   if (tabs[i].kind === 'claude') say(sass(['claude tab. try not to waste the big brain ♱', 'the expensive one. make it count ✧'], 'claude time~ ✦'))
   else say(sass(['back to the locals. cheap and cheerful ♱', 'home-grown models. cute ✧'], `tab ${i + 1}~ ♡`))
 }
 function newTab() {
-  if (gen) { note('still answering. esc stops it first.', true); return }
   if (tabs.length >= MAX_TABS) { note(`that's ${MAX_TABS} tabs already. close one first (alt+w).`, true); return }
   const model = localModel()
   stashTab()
@@ -1307,7 +1372,7 @@ function closeTab(i = tabIdx) {
   const tb = tabs[i]
   if (!tb) return
   if (tb.kind === 'claude') { note("the claude tab stays put. it's the whole point.", true); return }
-  if (i === tabIdx && gen) { note('still answering. esc stops it first.', true); return }
+  if (i === tabIdx ? gen : tb.gen) { note(`tab ${i + 1} is still answering. esc stops it first.`, true); return }
   if (i === tabIdx) {
     tabs.splice(i, 1)
     loadTab(Math.min(i, tabs.length - 1))
@@ -1434,7 +1499,7 @@ async function streamRound(convo, tools, msg) {
   const o = modelOptions()
   if (Object.keys(o).length) body.options = o
   if (cfg.keep_alive != null) body.keep_alive = cfg.keep_alive
-  const res = await fetch(OLLAMA + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: gen.ctrl.signal })
+  const res = await fetch(OLLAMA + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: msg.g.ctrl.signal })
   if (!res.ok) throw new Error(await errorText(res))
   const reader = res.body.getReader()
   const dec = new TextDecoder()
@@ -1454,19 +1519,19 @@ async function streamRound(convo, tools, msg) {
       const m = j.message || {}
       if (m.thinking) {
         if (!msg.thinkStart) msg.thinkStart = Date.now()
-        if (gen.phase !== 'think') say(sass(HER.thinking, '✧ thinking…'))
+        if (msg.g.phase !== 'think') say(sass(HER.thinking, '✧ thinking…'))
         msg.thinking += m.thinking
-        gen.phase = 'think'; lastTokTick = t
+        msg.g.phase = 'think'; lastTokTick = t
       }
       if (m.content) {
         if (!msg.firstTok) msg.firstTok = Date.now()
-        if (gen.phase !== 'answer') say(sass(HER.answer, pick(['okay, here goes~', 'got it ♡', 'listen to this~'])))
+        if (msg.g.phase !== 'answer') say(sass(HER.answer, pick(['okay, here goes~', 'got it ♡', 'listen to this~'])))
         if (msg.thinkStart && !msg.thinkEnd) msg.thinkEnd = Date.now()
         if (!content && msg.content && !msg.content.endsWith('\n\n')) msg.content += '\n\n'
         content += m.content
         msg.content += m.content
         msg.chunks++
-        gen.phase = 'answer'; lastTokTick = t
+        msg.g.phase = 'answer'; lastTokTick = t
         if (msg.chunks % 6 === 0) {
           const cut = loopCut(content)
           if (cut) {
@@ -1502,13 +1567,13 @@ async function execCalls(calls, convo, msg, tools, content = '') {
   for (const tc of calls) {
     const step = { name: tc.function?.name, arg: '', status: 'running', info: '' }
     msg.steps.push(step)
-    gen.phase = 'tool'
+    msg.g.phase = 'tool'
     const a = tc.function?.arguments || {}
     say(step.name === 'web_search' ? sass(HER.search, `searching the web~ ⌕`) : sass(HER.reading(hostPath(a.url || '') || 'a page'), `reading ${hostPath(a.url || '') || 'a page'}…`))
-    const signal = AbortSignal.any([gen.ctrl.signal, AbortSignal.timeout(20000)])
-    results.push({ role: 'tool', content: await runTool(tc, step, signal), tool_name: step.name })
+    const signal = AbortSignal.any([msg.g.ctrl.signal, AbortSignal.timeout(20000)])
+    results.push({ role: 'tool', content: await runTool(tc, step, signal, msg.g), tool_name: step.name })
   }
-  gen.phase = 'wait'
+  msg.g.phase = 'wait'
   if (tools) { convo.push(am, ...results); msg.trail.push(am, ...results); return }
   // a model without tool support: hand it the results as part of the question instead
   const last = convo.findLast(m => m.role === 'user')
@@ -1567,16 +1632,20 @@ async function send(text, opts = {}) {
     note(`${shortModel(cfg.model)} can't see images, so they'll be skipped. try a vision model (gemma4, qwen2.5vl, llava).`, true)
   msgs.push({ role: 'user', content: text, time: Date.now(), opts, ...(files.length ? { attach: files } : {}) })
   const msg = { role: 'assistant', model: cfg.model, content: '', thinking: '', stats: null, start: Date.now(), chunks: 0, steps: [], trail: [] }
+  // the reply belongs to this tab, its chat and its message list, even if you switch tabs while it runs
+  const tab = tabs[tabIdx], list = msgs, ch = chat, here = () => tabs[tabIdx] === tab || !tab
+  const tell = (text, err) => { list.push({ role: 'note', content: text, error: err }); if (here()) scroll = 0 }
   const past = buildHistory()
   msgs.push(msg)
-  gen = { ctrl: new AbortController(), phase: 'wait', msg, question: text }
+  const g = msg.g = gen = { ctrl: new AbortController(), phase: 'wait', msg, question: text, start: Date.now() }
+  if (tab) tab.gen = g
   scroll = 0
   say(sass(HER.wait, pick(['hmm, let me see…', 'on it~', 'thinking ✧', 'one sec ♡'])))
   try {
     if (isClaude(msg.model)) {
       // Claude Code does its own web search, tools and memory; lilith just shows it
       const system = [cfg.sass ? HER_PERSONA : '', cfg.system].filter(Boolean).join('\n\n')
-      await claudeReply(claudePrompt(text, files, past), msg, system)
+      await (opts.ccCommand ? claudeReply(text, msg, system, ch, true) : claudeReply(claudePrompt(text, files, past), msg, system, ch))
       msg.answer = msg.content
     } else {
     let tools = cfg.web && (await modelCaps(msg.model)).includes('tools')
@@ -1598,7 +1667,7 @@ async function send(text, opts = {}) {
         if (tools && /does not support tools/i.test(e.message)) { caps.set(msg.model, []); tools = false; round--; continue }
         throw e
       }
-      if (msg.looped) { msg.answer = r.content; note(`${shortModel(msg.model)} got stuck repeating itself, so i cut it off. a bigger model loops less.`, true); break }
+      if (msg.looped) { msg.answer = r.content; tell(`${shortModel(msg.model)} got stuck repeating itself, so i cut it off. a bigger model loops less.`, true); break }
       if (!r.toolCalls.length || round >= 8) { msg.answer = r.content; break }
       await execCalls(r.toolCalls, convo, msg, true, r.content)
     }
@@ -1606,19 +1675,20 @@ async function send(text, opts = {}) {
     const s = msg.stats
     if (s?.eval_count && s.eval_duration) {
       info.speed = s.eval_count / (s.eval_duration / 1e9)
-      info.ctx = s.ctx ?? (s.prompt_eval_count || 0) + (s.eval_count || 0)
+      const used = s.ctx ?? (s.prompt_eval_count || 0) + (s.eval_count || 0)
+      if (here()) info.ctx = used; else tab.ctx = used
       pushHist(info.speedHist, info.speed, 16)
     }
     // claude: say so once when this chat's context passes 80%
-    if (isClaude(msg.model) && s?.ctx && s.window && s.ctx / s.window >= 0.8 && !chat.claude.warned) {
-      chat.claude.warned = true
-      note(`context is ${pctStr(s.ctx / s.window)} full (${kfmt(s.ctx)}/${big(s.window)}). claude code compacts it on its own soon, which drops detail. /new starts clean.`, true)
+    if (isClaude(msg.model) && s?.ctx && s.window && s.ctx / s.window >= 0.8 && !ch.claude.warned) {
+      ch.claude.warned = true
+      tell(`context is ${pctStr(s.ctx / s.window)} full (${kfmt(s.ctx)}/${big(s.window)}). claude code compacts it on its own soon, which drops detail. /new starts clean.`, true)
     }
     info.ttft = msg.firstTok ? (msg.firstTok - msg.start) / 1000 : null
     setMood('happy', 35)
     say(msg.steps.length && Math.random() < 0.5 ? sass(HER.doneWeb, pick(['fresh from the internet~ ♡', 'i looked it up for you ✧'])) : info.speed && Math.random() < 0.3 ? sass(HER.speed(info.speed.toFixed(0)), `${info.speed.toFixed(0)} tok/s, not bad ♱`) : sass(HER.done, pick(['done~ ♡', 'there you go ♡', 'hope that helps~', 'ta-da ✧', 'anything else? ♡'])))
   } catch (e) {
-    if (e.name === 'AbortError' && gen?.ctrl.signal.aborted) { msg.stopped = true; say(sass(HER.stop, 'okay, stopping~')); setMood('calm', 1) }
+    if (e.name === 'AbortError' && g.ctrl.signal.aborted) { msg.stopped = true; say(sass(HER.stop, 'okay, stopping~')); setMood('calm', 1) }
     else {
       msg.error = String(e.message || e)
       if (/fetch failed|ECONNREFUSED/.test(msg.error)) { msg.error = `can't reach ollama at ${OLLAMA}`; info.offline = true }
@@ -1631,9 +1701,12 @@ async function send(text, opts = {}) {
     if (cfg.ding && !SNAPSHOT && !msg.stopped && msg.end - msg.start > 15000) process.stdout.write('\x07')
     if (msg.thinkStart && !msg.thinkEnd) msg.thinkEnd = msg.end
     for (const st of msg.steps) if (st.status === 'running') { st.status = 'error'; st.info = 'stopped' }
-    gen = null
+    if (gen === g) gen = null
+    if (tab) tab.gen = null
     refreshPs()
-    saveSession()
+    saveSession(list, ch, msg.model)
+    // finished in a tab you're not looking at: say which one
+    if (!here() && !msg.stopped) { tab.unread = true; const n = tabs.indexOf(tab) + 1; if (n) say(sass([`tab ${n} finished. go look ♱`, `tab ${n} is done, darling ✧`], `tab ${n} is done~ ♡`)) }
   }
 }
 
@@ -1644,6 +1717,7 @@ const COMMANDS = [
   ['/new', 'start a fresh chat (the old one stays in /chats)'],
   ['/tab', '<n|new|close> switch, open or close tabs · tab 1 is claude (alt+1–9, alt+n, alt+w)'],
   ['/usage', 'claude: plan limits (5-hour, 7-day), this chat\'s context and cost (alt+u)'],
+  ['/perm', '[bypass|edits|plan|ask] what claude may do without asking'],
   ['/chats', 'your saved chats: open, rename, delete, export (ctrl+o)'],
   ['/rename', '<title> rename this chat'],
   ['/attach', '<file> attach a file or image (or type @path, or drag a file in)'],
@@ -1679,10 +1753,39 @@ const COMMANDS = [
   ['/bye', 'say goodbye to her, then close'],
   ['/quit', 'leave right away'],
 ]
+// Claude Code's own slash commands, in the claude tab: /compact, /context, /cost, /init, /review, skills,
+// plugin commands… Lilith's commands come first; //name always means Claude Code's version (//model, //help).
+// The list comes from Claude Code itself (its init message), so new skills show up on their own.
+const ccCommands = () => cfg.claudeCommands || []
+function claudeRoute(cmd) {
+  if (tabKind() !== 'claude') return null
+  if (cmd.startsWith('//')) return 'claude'
+  if (cmd === '/clear') return 'clear'
+  if (COMMANDS.some(([c]) => c === cmd) || cmd === '/?' || cmd === '/tabs') return null
+  const name = cmd.slice(1)
+  if ((cfg.claudeTerminalCommands || []).includes(name)) return 'terminal'
+  // before Claude has answered once we don't have its list yet: let it try
+  return !ccCommands().length || ccCommands().includes(name) ? 'claude' : null
+}
 async function command(line) {
   const [cmd, ...rest] = line.trim().split(/\s+/)
   const arg = rest.join(' ')
+  const route = claudeRoute(cmd)
+  if (route === 'clear') return command('/new')
+  if (route === 'terminal') { note(`${cmd} only works in the real Claude Code terminal. run \`claude\` and type it there.`, true); return }
+  if (route === 'claude') {
+    if (gen) { note('still answering. esc stops it first.', true); return }
+    return send(line.trim().replace(/^\/\//, '/'), { ccCommand: true })
+  }
   switch (cmd) {
+    case '/perm': {
+      if (!arg) { note([`claude permission mode: ${permName()} (${cfg.claudePerm || 'bypassPermissions'})`, '  bypass  does anything without asking (default)', '  edits   edits files, refuses risky commands', '  plan    only reads and plans, changes nothing', "  ask     refuses anything that needs permission (it can't ask you from here)", '', '/perm <mode> to change it · applies from the next message'].join('\n')); break }
+      if (!PERM_MODES[arg]) { note(`no mode "${arg}". bypass, edits, plan or ask.`, true); break }
+      cfg.claudePerm = PERM_MODES[arg]; saveCfg()
+      note(`claude permission mode: ${arg}${arg === 'bypass' ? ' · no questions asked, careful' : ''}`)
+      say(sass(arg === 'bypass' ? ['leash off. try not to regret it ♱', 'full access. bold of you ✧'] : ['fine, a leash. responsible of you ♱', 'safety on. boring, but smart ✧'], 'okay~'))
+      break
+    }
     case '/help': case '/?':
       note(['commands:', ...COMMANDS.map(([c, d]) => `  ${c.padEnd(8)} ${d}`), '',
         'web: ?question or /search forces a search · pasted links are read automatically',
@@ -1690,6 +1793,8 @@ async function command(line) {
         '      alt+c context picker · alt+t temperature picker (or click the chips above the input)',
         '      ctrl+o chats · ctrl+pgup/pgdn previous/next chat · ctrl+s settings · ctrl+y copy a message',
         '      alt+1–9 tabs (1 = claude) · alt+n new tab · alt+w close tab · click a tab, middle-click closes it',
+        ...(tabKind() === 'claude' ? ['', `claude tab: every claude code command works too (${ccCommands().length || 'all'}: /compact, /context, /cost, /init, /review, your skills…).`,
+          "      lilith's own command wins a name clash; //name runs claude code's (//model, //help, //usage). tab completes."] : []),
         '      ctrl+r retry · ctrl+t show/hide thinking · ctrl+g her glasses · ctrl+p pat her · ctrl+c quit'].join('\n'))
       break
     case '/usage': {
@@ -2375,19 +2480,155 @@ const P = {
   quote: mix(C.bg, C.lav, 0.5),
   inputBg: mix(C.bg, C.rose, 0.07),
 }
+// ---------------------------------------------------------------- syntax colours (code blocks and Claude's edits)
+// A small tokenizer, not a parser: comments, strings, numbers, keywords, calls, types and keys get their
+// own colour, like Claude Code's previews. Block comments carry over lines through `state`.
+const SYN = {
+  kw: 0xc792ea, str: 0xc3e88d, num: 0xf78c6c, com: 0x6f6a80, fn: 0x82aaff, type: 0xffcb6b, key: 0x89ddff, punct: 0x9a96a8, plain: 0xe6e1f0,
+  addBg: 0x1f3a2a, delBg: 0x45202a, addFg: 0x8fe3a0, delFg: 0xff9aa8, hunk: 0x7fd4e6,
+}
+const LANG_ALIAS = { js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', javascript: 'js', typescript: 'js', json: 'json', jsonc: 'json',
+  py: 'py', python: 'py', sh: 'sh', bash: 'sh', zsh: 'sh', shell: 'sh', console: 'sh', ps1: 'ps', powershell: 'ps', pwsh: 'ps', bat: 'bat', cmd: 'bat',
+  rs: 'rust', rust: 'rust', go: 'go', c: 'c', h: 'c', cpp: 'c', cc: 'c', hpp: 'c', 'c++': 'c', java: 'c', cs: 'c', csharp: 'c', kt: 'c', swift: 'c',
+  css: 'css', scss: 'css', html: 'html', xml: 'html', svg: 'html', vue: 'html', yaml: 'yaml', yml: 'yaml', toml: 'yaml', ini: 'yaml',
+  sql: 'sql', diff: 'diff', patch: 'diff', lua: 'lua', rb: 'rb', ruby: 'rb', php: 'c', md: 'md', markdown: 'md' }
+const langOf = s => { const k = String(s || '').toLowerCase().trim().split(/\s+/)[0].replace(/^.*\./, ''); return LANG_ALIAS[k] || '' }
+const KW = {
+  js: 'const let var function return if else for while do switch case break continue new class extends import from export default async await try catch finally throw typeof instanceof in of this super null undefined true false yield delete void static get set interface type enum implements as',
+  py: 'def return if elif else for while in not and or is class import from as try except finally raise with lambda yield pass break continue None True False global nonlocal async await self match case',
+  sh: 'if then else elif fi for while do done case esac in function return local export echo cd exit set unset source true false',
+  ps: 'function param if elseif else foreach for while do switch return try catch finally throw begin process end in true false null',
+  bat: 'echo set if else goto call exit rem for in do not exist errorlevel',
+  rust: 'fn let mut const pub struct enum impl trait use mod match if else for while loop return break continue as ref move self Self crate super where async await dyn true false Some None Ok Err',
+  go: 'func var const type struct interface package import return if else for range switch case default break continue go defer select map chan nil true false',
+  c: 'int char float double void long short unsigned signed bool auto const static struct enum union typedef return if else for while do switch case break continue default sizeof new delete class public private protected virtual override namespace using template typename include define true false null nullptr this var let fun val package import extends implements interface',
+  css: 'important',
+  sql: 'select from where insert into values update set delete create table drop alter join left right inner outer on group by order having limit as and or not null is in like distinct primary key',
+  lua: 'local function return if then else elseif end for while do repeat until in and or not nil true false',
+  rb: 'def end if elsif else unless while until for in do return class module self nil true false yield begin rescue ensure require',
+  yaml: 'true false null yes no on off', json: 'true false null', html: '', md: '',
+}
+const KWSET = Object.fromEntries(Object.entries(KW).map(([k, v]) => [k, new Set(v.split(' ').filter(Boolean))]))
+const KWSET_CI = { sql: true, bat: true, ps: true }
+function syntaxCells(raw, lang, state = {}) {
+  const out = []
+  const push = (s, fg, at = 0) => { for (const ch of s) { const w = cw(ch.codePointAt(0)); if (w) out.push({ ch, w, fg, at }) } }
+  const line = raw.replace(/\t/g, '  ')
+  if (!lang || lang === 'md') { push(line, C.code); return out }
+  const lineCom = { js: '//', c: '//', rust: '//', go: '//', css: null, py: '#', sh: '#', ps: '#', yaml: '#', rb: '#', sql: '--', lua: '--', bat: null }[lang]
+  const block = { js: ['/*', '*/'], c: ['/*', '*/'], rust: ['/*', '*/'], go: ['/*', '*/'], css: ['/*', '*/'], html: ['<!--', '-->'], ps: ['<#', '#>'] }[lang]
+  const kws = KWSET[lang] || new Set()
+  let i = 0
+  while (i < line.length) {
+    if (state.inBlock) {
+      const end = line.indexOf(block[1], i)
+      if (end < 0) { push(line.slice(i), SYN.com, IT); return out }
+      push(line.slice(i, end + block[1].length), SYN.com, IT); i = end + block[1].length; state.inBlock = false; continue
+    }
+    const rest = line.slice(i)
+    if (block && rest.startsWith(block[0])) { state.inBlock = true; continue }
+    if (lineCom && rest.startsWith(lineCom) && !(lang === 'sh' && i > 0 && /\S/.test(line[i - 1]))) { push(rest, SYN.com, IT); return out }
+    if (lang === 'bat' && /^\s*(rem\b|::)/i.test(line) && i === 0) { push(line, SYN.com, IT); return out }
+    if (lang === 'html') {
+      const tag = /^<\/?[\w:-]+|^\/?>/.exec(rest)
+      if (tag) { push(tag[0], SYN.kw); i += tag[0].length; continue }
+    }
+    const q = rest[0]
+    if (q === '"' || q === "'" || q === '`') {
+      let k = 1
+      while (k < rest.length && rest[k] !== q) k += rest[k] === '\\' ? 2 : 1
+      const s = rest.slice(0, k + 1)
+      // "key": in JSON/YAML-ish code is a key, not a string
+      const isKey = (lang === 'json' || lang === 'js') && /^\s*:/.test(rest.slice(k + 1))
+      push(s, isKey ? SYN.key : SYN.str); i += s.length; continue
+    }
+    const num = /^(0x[\da-f]+|\d[\d_]*(\.\d+)?(e[+-]?\d+)?)\b/i.exec(rest)
+    if (num && !/[\w$]/.test(line[i - 1] || '')) { push(num[0], SYN.num); i += num[0].length; continue }
+    const id = /^[A-Za-z_$@][\w$-]*/.exec(rest)
+    if (id) {
+      let w = id[0]
+      if (lang !== 'css' && lang !== 'html' && lang !== 'yaml' && lang !== 'sh' && lang !== 'ps') w = w.replace(/-.*$/, '') // a-b is a minus outside css/shells
+      const after = line.slice(i + w.length)
+      const low = KWSET_CI[lang] ? w.toLowerCase() : w
+      let fg = SYN.plain
+      if (kws.has(low)) fg = SYN.kw
+      else if (lang === 'yaml' && /^\s*:/.test(after) && !line.slice(0, i).trim().replace(/^-\s*/, '')) fg = SYN.key
+      else if (lang === 'css' && /^\s*:/.test(after)) fg = SYN.key
+      else if (/^\s*\(/.test(after)) fg = SYN.fn
+      else if (/^[A-Z][a-z]/.test(w) && lang !== 'sh') fg = SYN.type
+      else if ((lang === 'sh' || lang === 'ps') && /^\$/.test(w)) fg = SYN.key
+      else if (line[i - 1] === '.') fg = SYN.key
+      push(w, fg); i += w.length; continue
+    }
+    push(rest[0], /[{}()[\];,.:=<>+\-*/%!&|^~?]/.test(rest[0]) ? SYN.punct : SYN.plain); i++
+  }
+  return out
+}
+// one line of a diff: + green, - red (tinted background), @@ cyan; the code itself still coloured
+function diffLine(kind, text, lang, width) {
+  const bg = kind === '+' ? SYN.addBg : kind === '-' ? SYN.delBg : null
+  const sign = { ch: kind === ' ' ? ' ' : kind === '-' ? '−' : kind, w: 1, fg: kind === '+' ? SYN.addFg : kind === '-' ? SYN.delFg : C.dim, at: B }
+  const body = kind === '@' ? toCells(text, SYN.hunk, IT) : syntaxCells(text, lang)
+  return wrapCells([sign, sp(), ...body], width).map(cells => ({ cells, bg }))
+}
+
+// a markdown table (| a | b |), lined up in columns; too wide = the widest columns are cut short
+const TABLE_ROW = /^\s*\|.*\|\s*$/
+function tableLines(block, width, fg) {
+  const split = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
+  const isSep = r => /^[\s|:-]+$/.test(r) && r.includes('-')
+  const head = block.length > 1 && isSep(block[1])
+  const rows = block.filter(r => !isSep(r)).map(split)
+  const n = Math.max(...rows.map(r => r.length))
+  const plain = s => s.replace(/\*\*|`/g, '')
+  const w = Array.from({ length: n }, (_, i) => Math.max(1, ...rows.map(r => strW(plain(r[i] || '')))))
+  const room = width - (n - 1) * 3
+  while (w.reduce((a, b) => a + b, 0) > room && Math.max(...w) > 4) w[w.indexOf(Math.max(...w))]--
+  const out = []
+  rows.forEach((r, ri) => {
+    const cells = []
+    for (let i = 0; i < n; i++) {
+      const txt = trunc(r[i] || '', w[i])
+      const c = ri === 0 && head ? toCells(plain(txt), C.rose, B) : inline(txt, fg, 0)
+      cells.push(...c, ...toCells(' '.repeat(Math.max(0, w[i] - cellsW(c)))))
+      if (i < n - 1) cells.push(...toCells(' │ ', C.faint))
+    }
+    out.push({ cells })
+    if (ri === 0 && head) out.push({ cells: toCells(w.map(x => '─'.repeat(x)).join('─┼─'), C.faint) })
+  })
+  return out
+}
 function markdown(text, width, fg) {
   const out = []
-  let fence = false
-  for (const raw of text.split('\n')) {
+  let fence = false, lang = '', st = {}
+  const src = text.split('\n')
+  for (let li = 0; li < src.length; li++) {
+    const raw = src[li]
+    if (!fence && TABLE_ROW.test(raw)) {
+      const block = []
+      while (li < src.length && TABLE_ROW.test(src[li])) block.push(src[li++])
+      li--
+      out.push(...tableLines(block, width, fg))
+      continue
+    }
     const f = /^\s*```(.*)$/.exec(raw)
     if (f) {
       if (fence) out.push({ cells: [], bg: C.codebg })
-      else out.push({ cells: [sp(), ...toCells('† ', C.rose), ...toCells(f[1].trim() || 'code', C.lav, B | IT)], bg: P.codeHead }, { cells: [], bg: C.codebg })
+      else {
+        out.push({ cells: [sp(), ...toCells('† ', C.rose), ...toCells(f[1].trim() || 'code', C.lav, B | IT)], bg: P.codeHead }, { cells: [], bg: C.codebg })
+        lang = langOf(f[1]); st = {}
+      }
       fence = !fence
       continue
     }
     if (fence) {
-      for (const l of wrapCells(toCells(raw.replace(/\t/g, '  '), C.code), width - 2)) out.push({ cells: [sp(), sp(), ...l], bg: C.codebg })
+      // diffs: red and green rows; everything else: syntax colours
+      if (lang === 'diff') {
+        const k = /^(\+\+\+|---)/.test(raw) ? '@' : raw[0] === '+' ? '+' : raw[0] === '-' ? '-' : raw.startsWith('@@') ? '@' : ' '
+        for (const l of diffLine(k, k === '@' || k === ' ' ? raw.slice(k === ' ' && raw[0] === ' ' ? 1 : 0) : raw.slice(1), '', width - 2)) out.push({ cells: [sp(), sp(), ...l.cells], bg: l.bg ?? C.codebg })
+        continue
+      }
+      for (const l of wrapCells(syntaxCells(raw, lang, st), width - 2)) out.push({ cells: [sp(), sp(), ...l], bg: C.codebg })
       continue
     }
     let line = raw, lfg = fg, at = cfg.cursive ? IT : 0, prefix = []
@@ -2456,10 +2697,18 @@ function messageLines(m, width) {
       if (el > 0.3) meta = `  ~${(m.chunks / el).toFixed(0)} tok/s`
     }
     L.push({ cells: [...head, ...toCells(meta, C.dim)] })
+    const claude = isClaude(m.model), running = m === gen?.msg
+    const thinkTok = m.thinkTok ? ` · ~${kfmt(m.thinkTok)} tokens` : ''
+    if (claude && !thinking && m.thinkStart) {
+      // Claude often thinks without streaming the text: show how long it thought (and how much), by default
+      const dur = secs((m.thinkEnd || Date.now()) - m.thinkStart)
+      L.push(indent({ cells: [...toCells('✻ ', C.gold, B), ...toCells(m.thinkEnd || !running ? `thought for ${dur}${thinkTok}` : `thinking… ${dur}${thinkTok}`, C.dim, IT)] }))
+    }
     if (thinking) {
-      const live = m === gen?.msg && !content
+      const live = running && !content
       const dur = m.thinkStart ? secs((m.thinkEnd || Date.now()) - m.thinkStart) : ''
-      if (cfg.showThinking || live) {
+      if (claude && !cfg.showThinking && !live) L.push(indent({ cells: [...toCells('✻ ', C.gold, B), ...toCells(`thought for ${dur}${thinkTok} · ctrl+t to read it`, C.dim, IT)] }))
+      else if (cfg.showThinking || live) {
         const body = live && !cfg.showThinking ? thinking.split('\n').filter(Boolean).slice(-3).join('\n') : thinking
         L.push(indent({ cells: toCells(live ? `┊ thinking… ${dur}` : `┊ thought for ${dur}`, C.dim, IT) }))
         for (const raw of body.split('\n')) for (const l of wrapCells(toCells(raw, C.dim, IT), inner - 2)) L.push(indent({ cells: [{ ch: '┊', w: 1, fg: C.faint, at: 0 }, { ch: ' ', w: 1, fg: C.dim, at: 0 }, ...l] }))
@@ -2475,9 +2724,27 @@ function messageLines(m, width) {
       const tail = st.status === 'running' ? '…' : st.info ? ` · ${st.info}` : ''
       const fg = st.status === 'error' ? C.blood : C.teal
       for (const l of wrapCells([...toCells(icon + ' ', fg, B), ...toCells(`${verb} ${what}`, fg), ...toCells(tail, C.dim)], inner)) L.push(indent({ cells: l }))
+      // an edit: its diff, red and green like Claude Code
+      if (st.diff) {
+        const d = st.diff
+        L.push(indent({ cells: [...toCells('  ⎿ ', C.faint), ...toCells(st.tool === 'Write' ? `wrote ${d.add} line${d.add === 1 ? '' : 's'}` : `${d.add} added, ${d.del} removed`, C.dim, IT)] }))
+        for (const [k, s] of d.rows) for (const l of diffLine(k, s, d.lang, inner - 4)) L.push({ ...indent({ cells: [sp(), sp(), sp(), sp(), ...l.cells] }), bg: l.bg, bw: inner })
+        if (d.more) L.push(indent({ cells: toCells(`    … ${d.more} more line${d.more === 1 ? '' : 's'}`, C.faint, IT) }))
+      }
     }
-    if (m === gen?.msg && !content && !thinking && !(m.steps || []).length) L.push(indent({ cells: toCells('·'.repeat(1 + (Math.floor(t / 4) % 3)), C.rose) }))
+    let status = null
+    if (claude && running) {
+      // Claude Code's status line: what it's doing, for how long, how many tokens (always on in the claude tab)
+      const g = m.g || gen
+      const doing = g.phase === 'think' ? 'thinking' : g.phase === 'tool' ? `running ${(g.tool || 'a tool').toLowerCase()}` : g.phase === 'answer' ? 'writing' : 'working'
+      const toks = Math.round(m.content.length / 4) + (m.thinkTok || 0)
+      const glyph = '·✢✳✶✻✽✻✶✳✢'[t % 10]
+      status = indent({ cells: [...toCells(glyph + ' ', C.gold, B), ...toCells(`${doing}…`, C.gold, IT), ...toCells(` (${secs(Date.now() - m.start)}${toks ? ` · ↓ ${kfmt(toks)} tokens` : ''} · esc to interrupt)`, C.dim)] })
+    } else if (running && !content && !thinking && !(m.steps || []).length) L.push(indent({ cells: toCells('·'.repeat(1 + (Math.floor(t / 4) % 3)), C.rose) }))
     for (const l of markdown(content, inner, C.ghost)) L.push(indent(l))
+    if (status) L.push({ cells: [] }, status)
+    if (m.compact) L.push(indent({ cells: [...toCells('⇣ ', C.teal, B), ...toCells(`context compacted (${m.compact.trigger}) · ${kfmt(m.compact.pre)} → ${kfmt(m.compact.post)} tokens`, C.teal, IT)] }))
+    for (const d of m.denied || []) L.push(indent({ cells: [...toCells('⊘ ', C.gold, B), ...toCells(`refused (/perm ${permName()}): ${d}`, C.gold, IT)] }))
     if (m.stopped) L.push(indent({ cells: toCells('◼ stopped', C.dim, IT) }))
     if (m.error) for (const l of wrapCells(toCells('! ' + m.error, C.blood), inner)) L.push(indent({ cells: l }))
   }
@@ -2571,7 +2838,9 @@ function infoRows(valW) {
     if (used && max) kv('context', '◇', ...bar(used / max, bw), v(` ${kfmt(used)}/${big(max)}`, levelColor(used / max)))
     else kv('context', '◇', v(used ? kfmt(used) : '—'), v(max ? ` / ${big(max)} tok` : ' tok', C.dim))
     if (chat.claude?.turns) kv('session', '◇', v(`${chat.claude.turns} repl${chat.claude.turns === 1 ? 'y' : 'ies'}`), v(` · ~$${(chat.claude.cost || 0).toFixed(2)} api-equiv`, C.dim))
-    kv('chats', '◇', v(`${recentChats().length} saved`), v(chat.id ? ` · “${trunc(chat.title, 22)}”` : ' · new chat', C.dim))
+    // (the chat's title is on its tab, so the chats row makes way for the permission mode)
+    const pm = permName()
+    kv('perms', '◇', v(pm, pm === 'bypass' ? C.gold : C.teal), v(pm === 'bypass' ? ' · no questions asked · /perm' : ' · /perm to change', C.dim))
     return rows
   }
   if (ps) {
@@ -2741,8 +3010,8 @@ function drawRight(x0) {
   const typed = input.join('')
   let hint
   if (typed.startsWith('/') && !typed.includes(' ')) {
-    const m = COMMANDS.filter(([c]) => c.startsWith(typed))
-    hint = m.length ? m.map(([c, d]) => `${c} ${d.split('  ')[0]}`).join('   ') : 'unknown command · /help'
+    const m = allCommands().filter(([c]) => c.startsWith(typed.replace(/^\/\//, '/')))
+    hint = m.length ? m.map(([c, d]) => `${c} ${d.split('  ')[0]}`).join('   ') : tabKind() === 'claude' ? 'not a lilith or claude code command · /help' : 'unknown command · /help'
   } else hint = gen ? 'esc stop · ctrl+t thinking · pgup/pgdn scroll' : 'enter send · ctrl+o chats · ctrl+s settings · ctrl+y copy · /help · ctrl+c quit'
   put(ix, hy, trunc(hint, inner), C.dim, null, 0, ix + inner)
   if (find) {
@@ -2829,7 +3098,8 @@ function drawTabs(x0, w, reserve) {
     const model = i === tabIdx ? cfg.model : tb.model
     const title = (i === tabIdx ? chat : tb.chat).title
     const name = tb.kind === 'claude' ? `✦ claude ${(model || '').replace(/^claude:/, '')}` : `${i + 1} ${shortModel(model) || 'no model'}`
-    return ` ${name}${title ? ' · ' + title : ''}`
+    const busy = i === tabIdx ? gen : tb.gen // still answering (maybe in the background): a spinner
+    return ` ${busy ? '◐◓◑◒'[Math.floor(t / 3) % 4] + ' ' : tb.unread ? '● ' : ''}${name}${title ? ' · ' + title : ''}`
   })
   // squeeze the labels until they all fit (the open tab keeps the most room)
   let room = Math.max(8, maxX - x0 - 2 - 4)
@@ -3161,8 +3431,17 @@ function onData(buf) {
 function completeCommand() {
   const typed = input.join('')
   if (!typed.startsWith('/') || typed.includes(' ')) return
-  const m = COMMANDS.filter(([c]) => c.startsWith(typed))
-  if (m.length === 1) { input = Array.from(m[0][0] + ' '); cur = input.length }
+  const m = allCommands().filter(([c]) => c.startsWith(typed.replace(/^\/\//, '/')))
+  // one match: complete it; several: complete as far as they agree
+  const pre = m.length ? m.map(([c]) => c).reduce((a, b) => { let k = 0; while (k < a.length && a[k] === b[k]) k++; return a.slice(0, k) }) : ''
+  const full = m.length === 1 ? m[0][0] + ' ' : pre.length > typed.length ? pre : ''
+  if (full) { input = Array.from((typed.startsWith('//') ? '/' : '') + full); cur = input.length }
+}
+// lilith's commands, plus Claude Code's in the claude tab
+function allCommands() {
+  if (tabKind() !== 'claude') return COMMANDS
+  const own = new Set(COMMANDS.map(([c]) => c))
+  return [...COMMANDS, ['/clear', 'fresh claude session (same as /new)'], ...ccCommands().filter(n => !own.has('/' + n) && n !== 'clear' && !n.startsWith('__')).map(n => ['/' + n, 'claude code'])]
 }
 
 // ---------------------------------------------------------------- lifecycle
@@ -3177,6 +3456,7 @@ function quit() {
   if (quitting) return
   quitting = true
   if (gen) gen.ctrl.abort()
+  for (const tb of tabs) tb.gen?.ctrl.abort()
   saveCfg()
   restore()
   process.stdout.write((byeLine || 'bye~ ♡') + '\n')
@@ -3190,21 +3470,36 @@ function snapshot() {
   CH = new Array(n); FG = new Int32Array(n); BG = new Int32Array(n); AT = new Uint8Array(n)
   pCH = new Array(n).fill(null); pFG = new Int32Array(n); pBG = new Int32Array(n); pAT = new Uint8Array(n)
   process.stdout.write = () => true
-  if (process.env.TABS && !tabs.length) { initTabs(); while (tabs.length < +process.env.TABS && tabs.length < MAX_TABS) newTab(); if (process.env.TAB) switchTab(+process.env.TAB - 1) }
   if (process.env.OPEN_CHAT) openChat(process.env.OPEN_CHAT)
   if (process.env.PANEL) openPanel(process.env.PANEL)
   render()
   const lines = []
   for (let y = 0; y < H; y++) lines.push(CH.slice(y * W, y * W + W).join(''))
+  // FG=word: the colours of the first row containing word (checks syntax colours without a terminal)
+  if (process.env.FG) {
+    const y = lines.findLastIndex(l => l.includes(process.env.FG))
+    if (y >= 0) { const runs = []; for (let x = 0; x < W; x++) { const i = y * W + x, h = FG[i].toString(16).padStart(6, '0'); if (CH[i] && CH[i] !== ' ') { if (runs.at(-1)?.h === h) runs.at(-1).s += CH[i]; else runs.push({ h, s: CH[i] }) } } process.stderr.write('FG ' + runs.map(r => `${r.s}=${r.h}`).join(' ') + '\n') }
+  }
   return lines.join('\n')
 }
 
 if (SNAPSHOT) {
   await Promise.all([staticInfo(), sampleGpu(), refreshOllama(true), detectEngine()])
   sampleCpu()
-  if (process.env.TABS) initTabs()
+  // TABS=n: open n tabs; TAB=n: start on tab n
+  if (process.env.TABS) { initTabs(); while (tabs.length < +process.env.TABS && tabs.length < MAX_TABS) newTab(); switchTab(+(process.env.TAB || 1) - 1) }
   const prompt = process.argv[process.argv.indexOf('--snapshot') + 1]
-  if (prompt && !prompt.startsWith('-')) await (prompt.startsWith('?') ? send(prompt.slice(1), { search: prompt.slice(1) }) : send(prompt))
+  // BG=n: send in the open tab, switch to tab n while it answers (BACK=1 switches back before the frame)
+  if (prompt && !prompt.startsWith('-') && process.env.BG) {
+    const p = send(prompt); switchTab(+process.env.BG - 1)
+    const mid = { gen: !!gen, open: tabIdx, bgRunning: !!tabs[0].gen }
+    await p
+    process.stderr.write(`BG-CHECK ${JSON.stringify({ ...mid, unread: !!tabs[0].unread, otherMsgs: msgs.filter(m => m.role !== 'note').length })}\n`)
+    if (process.env.BACK) switchTab(0)
+  } else for (const pr of [prompt, process.env.PROMPT2].filter(x => x && !x.startsWith('-'))) { // PROMPT2: a second message after the first
+    if (pr.startsWith('/')) await command(pr)
+    else await (pr.startsWith('?') ? send(pr.slice(1), { search: pr.slice(1) }) : send(pr))
+  }
   shown = speech.length
   const out = snapshot()
   process.stderr.write(out + '\n')
