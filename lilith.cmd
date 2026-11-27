@@ -6,4 +6,5 @@ where wt >nul 2>nul && (
   start "" wt -w new -M new-tab -p "lilith" --title "lilith" --suppressApplicationTitle "%NODE%" "%~dp0app.mjs"
   exit /b
 )
-"%NODE%" "%~dp0app.mjs"
+rem no Windows Terminal: open a normal console window (Lilith.exe starts this with no window of its own)
+start "lilith" "%NODE%" "%~dp0app.mjs"

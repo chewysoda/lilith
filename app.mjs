@@ -6,6 +6,7 @@ import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { join, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { StringDecoder } from 'node:string_decoder'
 import { herFrame, tickHer, glitch as herGlitch, scaleFrame, HW, HH } from './her.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -25,10 +26,10 @@ const OLLAMA = ollamaBase()
 
 // ---------------------------------------------------------------- config
 const cfg = { model: '', system: '', think: null, showThinking: false, glasses: true, mouse: true, web: true, ctx: 16384, searxng: '', glass: true, mascot: 'her', sass: false, cursive: false,
-  temperature: null, top_p: null, top_k: null, repeat_penalty: null, num_predict: null, keep_alive: null, memory: 0, resumeOnStart: false, lastChat: '', ding: true }
+  temperature: null, top_p: null, top_k: null, repeat_penalty: null, num_predict: null, keep_alive: null, memory: 0, resumeOnStart: false, lastChat: '', ding: true, intro: true, study: '' }
 const DEFAULTS = { ...cfg }
 try { Object.assign(cfg, JSON.parse(readFileSync(CFG_FILE, 'utf8'))) } catch {}
-const saveCfg = () => { try { writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)) } catch {} }
+const saveCfg = () => { if (SNAPSHOT) return; try { writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2)) } catch {} } // test renders never touch config.json
 
 // ---------------------------------------------------------------- colors: goth (near-black, crimson, blood rose, bone, violet, her ice cyan)
 const C = {
@@ -289,7 +290,8 @@ function herFace() {
   if (blinkLeft > 0 && eyes !== 'squint') eyes = blinkLeft === 2 ? 'half' : 'closed'
   const talking = gen && gen.phase === 'answer' && t - lastTokTick < 5
   if (talking) mouth = ['open', 'wide', 'closed', 'open'][Math.floor(t / 2) % 4]
-  return { eyes, mouth, mood }
+  // in the claude tab she wears her lavender palette
+  return { eyes, mouth, mood, theme: tabKind() === 'claude' ? 'lavender' : '' }
 }
 function drawHer(ox, oy) {
   const { w, h, px } = scaleFrame(herFrame(t, herFace()), herView.s)
@@ -403,6 +405,8 @@ const HER = {
   fresh: ['clean slate. pretend that never happened', "wiped. we don't talk about that chat", 'new chat, who dis'],
   webOn: ['internet on. god help us all ⌕', 'back online, bitches ⌕'],
   webOff: ['offline. just you and me, babe ☾', 'no internet. raw dogging it ☾'],
+  study: t => [`${t}? fine. sit down, shut up, learn ✎`, `study mode: ${t}. no phones, no excuses ✎`, `teaching you ${t}. god help us both ✎`],
+  studyOff: ['class dismissed. finally ☾', 'done studying? your brain thanks me'],
   retry: ['again? fine.', 'take two, dammit', 'ugh, one more time'],
   edit: ['go on, fix your mess ♱', 'edit away. i saw nothing'],
   undo: ['poof. deleted. coward.', 'gone. like it never happened'],
@@ -413,6 +417,8 @@ const HER = {
   glasses: ["glasses? i'm not a fucking librarian", "i see fine, thanks. you're the blurry one"],
   idle: ['you gonna type or just stare?', "i'm judging your tabs rn", 'this panel is my throne ♱', 'tick tock, genius', "staring won't make the code work", 'i could be haunting someone else rn', 'bored. entertain me.', 'say something, damn'],
 }
+// /study <topic>: the model acts as a tutor until /study off
+const studyPrompt = topic => `The user is studying ${topic}. Act as their tutor: teach one idea at a time, in small steps, with a concrete example for each. Don't just hand over answers to practice problems: give a hint and let them try first. When they get something wrong, say so plainly, explain why, and let them try again. End most replies with one short question that checks they understood. Keep explanations accurate; if you aren't sure of something, say so.`
 // with /sass on, the model answers in her voice too
 const HER_PERSONA = "Your name is Lilith. Answer as Lilith, the mascot of this chat app: an edgy, sassy, funny goth girl with a foul mouth. Be blunt, teasing and sarcastic, and swear casually. Keep the attitude short and still give a correct, complete, genuinely useful answer: the help comes first. Roast the user's choices, never who they are."
 
@@ -479,7 +485,7 @@ async function refreshOllama(first = false) {
   try {
     if (!info.ollama || info.offline) info.ollama = (await api('/api/version')).version
     const tags = await api('/api/tags')
-    info.models = [...(tags.models || []).sort((a, b) => a.name.localeCompare(b.name)), ...CLAUDE_MODELS]
+    info.models = [...(tags.models || []).sort((a, b) => a.name.localeCompare(b.name)), ...LLAMA_MODELS, ...CLAUDE_MODELS]
     const wasOffline = info.offline
     info.offline = false
     await refreshPs()
@@ -553,7 +559,84 @@ const CLAUDE_BIN = (() => {
   const p = join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')
   return existsSync(p) ? p : 'claude'
 })()
-info.models = [...CLAUDE_MODELS] // usable even while ollama is down
+// ---------------------------------------------------------------- llama.cpp
+// GGUF models Ollama can't load (custom quant types like PTQ1_0) run in their own llama-server, which
+// lilith starts on demand and stops when you switch back to an Ollama model or quit. They're listed
+// in config.json under "llama": { "server": "...\\llama-server.exe", "port": 8091,
+// "models": [{ "name": "bonsai-27b", "path": "...\\model.gguf", "params": "27B", "quant": "PTQ1_0" }] }
+// and show up as llama:<name>. Chat goes through llama-server's OpenAI-style /v1/chat/completions.
+// The list lives in llama.json next to app.mjs (lilith rewrites config.json on every save, llama.json never).
+const LLAMA = { server: '', port: 8091, args: [], models: [], ...(cfg.llama || {}) }
+try { Object.assign(LLAMA, JSON.parse(readFileSync(join(HERE, 'llama.json'), 'utf8'))) } catch {}
+const LLAMA_URL = `http://127.0.0.1:${LLAMA.port}`
+const LLAMA_MODELS = (LLAMA.models || []).filter(m => m?.name && m.path).map(m => ({
+  name: `llama:${m.name}`, llama: m, size: (() => { try { return statSync(m.path).size } catch { return 0 } })(),
+  details: { family: 'llama.cpp', parameter_size: m.params || '?', quantization_level: m.quant || 'gguf' },
+}))
+const isLlama = n => typeof n === 'string' && n.startsWith('llama:')
+let llamaProc = null // { child, name, ctx, ready }
+function stopLlama() {
+  if (!llamaProc) return false
+  try { llamaProc.child.kill() } catch {}
+  llamaProc = null
+  return true
+}
+process.on('exit', stopLlama)
+// start (or reuse) llama-server for this model and wait until it answers /health
+async function ensureLlama(name, signal) {
+  const m = LLAMA_MODELS.find(x => x.name === name)
+  if (!m) throw new Error(`${name} isn't in config.json's llama.models`)
+  const ctx = cfg.ctx || 8192
+  if (llamaProc && llamaProc.name === name && llamaProc.ctx === ctx && llamaProc.child.exitCode === null) {
+    if (llamaProc.ready) return
+  } else {
+    stopLlama()
+    if (!LLAMA.server || !existsSync(LLAMA.server)) throw new Error(`llama-server not found at ${LLAMA.server || '(config.json llama.server is empty)'}`)
+    if (!existsSync(m.llama.path)) throw new Error(`model file not found: ${m.llama.path}`)
+    // free the VRAM ollama is holding first
+    await refreshPs()
+    for (const p of info.ps) { try { await api('/api/generate', { model: p.name, keep_alive: 0 }) } catch {} }
+    const args = ['-m', m.llama.path, '--host', '127.0.0.1', '--port', String(LLAMA.port), '-c', String(ctx), '-ngl', '99', '--jinja', ...(LLAMA.args || []), ...(m.llama.args || [])]
+    const child = spawn(LLAMA.server, args, { cwd: dirname(LLAMA.server), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+    let tail = ''
+    child.stderr.on('data', d => { tail = (tail + d).slice(-2000) })
+    child.on('error', e => { tail += '\n' + e.message })
+    llamaProc = { child, name, ctx, ready: false, tail: () => tail }
+  }
+  const p = llamaProc
+  for (let i = 0; i < 600; i++) { // up to 5 minutes for a cold load
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    if (p.child.exitCode !== null) {
+      llamaProc = null
+      const why = p.tail().trim().split('\n').filter(l => /error|fail|unknown|invalid|out of memory/i.test(l)).slice(-3).join(' · ')
+      throw new Error(`llama-server quit while loading ${shortModel(name)}${why ? `: ${why}` : ''}`)
+    }
+    try { if ((await fetch(LLAMA_URL + '/health', { signal: AbortSignal.timeout(1000) })).ok) { p.ready = true; return } } catch {}
+    await new Promise(r => setTimeout(r, 500))
+  }
+  throw new Error(`llama-server didn't come up on ${LLAMA_URL}`)
+}
+// lilith's conversation (ollama's message format) -> OpenAI chat format
+function toOpenAI(convo) {
+  const out = [], ids = []
+  let n = 0
+  for (const m of convo) {
+    if (m.role === 'tool') { out.push({ role: 'tool', tool_call_id: ids.shift() || `call_${n++}`, content: m.content }); continue }
+    const o = { role: m.role, content: m.content ?? '' }
+    if (m.tool_calls?.length) {
+      ids.length = 0
+      o.tool_calls = m.tool_calls.map(tc => {
+        const id = `call_${n++}`; ids.push(id)
+        const a = tc.function?.arguments
+        return { id, type: 'function', function: { name: tc.function?.name, arguments: typeof a === 'string' ? a : JSON.stringify(a || {}) } }
+      })
+    }
+    out.push(o)
+  }
+  return out
+}
+
+info.models = [...LLAMA_MODELS, ...CLAUDE_MODELS] // usable even while ollama is down
 
 // what a Claude Code tool call looks like as one of lilith's step lines
 function claudeStep(tool, input = {}) {
@@ -814,6 +897,7 @@ const TOOLS = [
 const caps = new Map() // model -> capabilities from /api/show
 async function modelCaps(name) {
   if (isClaude(name)) return ['completion', 'tools', 'vision', 'thinking']
+  if (isLlama(name)) return caps.get(name) || ['completion', 'tools', 'thinking']
   if (!caps.has(name)) {
     try { caps.set(name, (await api('/api/show', { model: name })).capabilities || []) } catch { return [] }
   }
@@ -1180,7 +1264,20 @@ let msgs = [] // the open tab's messages (each tab has its own array) {role: 'us
 let gen = null
 let scroll = 0
 let lastInput = Date.now()
-const history = []
+// what you've sent, newest first; kept across restarts in history.json (up/down, like Claude Code)
+const HIST_FILE = join(HERE, 'history.json')
+const HIST_MAX = 500
+const history = SNAPSHOT ? [] : (() => { try { const h = JSON.parse(readFileSync(HIST_FILE, 'utf8')); return Array.isArray(h) ? h.filter(x => typeof x === 'string').slice(0, HIST_MAX) : [] } catch { return [] } })()
+const saveHist = () => { if (!SNAPSHOT) try { writeFileSync(HIST_FILE, JSON.stringify(history.slice(0, HIST_MAX))) } catch {} }
+// undo for the input box (ctrl+z or ctrl+_): typing in one burst is one step
+let undo = [], undoKind = '', undoAt = 0
+function snap(kind) {
+  const now = Date.now()
+  if (kind && kind === undoKind && now - undoAt < 1000) { undoAt = now; return }
+  if (undo.at(-1)?.input.join('') !== input.join('')) undo.push({ input: input.slice(), cur })
+  if (undo.length > 200) undo.shift()
+  undoKind = kind; undoAt = now
+}
 let histIdx = -1
 let input = [] // code points as strings
 let cur = 0
@@ -1194,8 +1291,8 @@ const chatFile = id => join(CHAT_DIR, `chat-${id}.json`)
 const newChatId = () => new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 6)
 const oneLine = s => (s || '').replace(/\s+/g, ' ').trim()
 const titleOf = list => trunc(oneLine(list.find(m => m.role === 'user')?.content) || 'new chat', 60)
-const slimMsgs = list => list.filter(m => m.role !== 'note').map(({ role, content, thinking, model, time, start, end, stats, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost }) =>
-  ({ role, content, thinking, model, time, start, end, stats: stats && { eval_count: stats.eval_count, eval_duration: stats.eval_duration }, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost }))
+const slimMsgs = list => list.filter(m => m.role !== 'note' || (m.shell && !m.shell.running)).map(({ role, content, thinking, model, time, start, end, stats, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost, shell, shellCtx }) =>
+  ({ role, content, thinking, model, time, start, end, stats: stats && { eval_count: stats.eval_count, eval_duration: stats.eval_duration }, steps, answer, stopped, error, opts, attach, thinkStart, thinkEnd, thinkTok, compact, denied, cost, shell, shellCtx }))
 function writeChat(data) { mkdirSync(CHAT_DIR, { recursive: true }); writeFileSync(chatFile(data.id), JSON.stringify(data)) }
 function readChat(id) { try { return JSON.parse(readFileSync(chatFile(id), 'utf8')) } catch { return null } }
 // saves the open chat, or (from a reply that finished in the background) the chat it belongs to
@@ -1331,7 +1428,7 @@ function makeTab(kind, model, chatId) {
 }
 function saveTabs() {
   if (SNAPSHOT || !tabs.length) return
-  cfg.tabs = tabs.map((tb, i) => ({ kind: tb.kind, model: i === tabIdx ? cfg.model : tb.model, chat: (i === tabIdx ? chat : tb.chat)?.id || null }))
+  cfg.tabs = tabs.map((tb, i) => ({ kind: tb.kind, model: i === tabIdx ? cfg.model : tb.model, chat: (i === tabIdx ? chat : tb.chat)?.id || null, draft: (i === tabIdx ? input : tb.input).join('') || undefined }))
   cfg.tab = tabIdx
   saveCfg()
 }
@@ -1348,7 +1445,7 @@ function loadTab(i) {
   tabIdx = i
   msgs = tb.msgs; gen = tb.gen || null; tb.unread = false // a reply still running there comes back with it
   chat = tb.chat; scroll = tb.scroll; input = tb.input; cur = tb.cur; info.ctx = tb.ctx
-  histIdx = -1; find = null; pop = null
+  histIdx = -1; find = null; pop = null; undo = []
   cfg.model = tb.model
   if (tb.kind === 'claude') cfg.claudeModel = tb.model
   else if (tb.model) cfg.chatModel = tb.model
@@ -1388,9 +1485,11 @@ function initTabs() {
   if (cfg.model && !isClaude(cfg.model) && !cfg.chatModel) cfg.chatModel = cfg.model
   const sc = saved.find(s => s.kind === 'claude')
   const claudeModel = [sc?.model, cfg.claudeModel, cfg.model].find(isClaude) || 'claude:opus'
-  tabs.push(makeTab('claude', claudeModel, sc?.chat))
+  // a half-typed message comes back after a restart
+  const withDraft = (tb, s) => { if (typeof s?.draft === 'string' && s.draft) { tb.input = Array.from(s.draft); tb.cur = tb.input.length } return tb }
+  tabs.push(withDraft(makeTab('claude', claudeModel, sc?.chat), sc))
   for (const s of saved.filter(s => s.kind !== 'claude').slice(0, MAX_TABS - 1))
-    tabs.push(makeTab('chat', s.model && !isClaude(s.model) ? s.model : localModel(), s.chat))
+    tabs.push(withDraft(makeTab('chat', s.model && !isClaude(s.model) ? s.model : localModel(), s.chat), s))
   if (tabs.length === 1) tabs.push(makeTab('chat', localModel()))
   const first = saved.length ? Math.min(Math.max(0, cfg.tab | 0), tabs.length - 1) : isClaude(cfg.model) ? 0 : 1
   loadTab(first)
@@ -1425,7 +1524,7 @@ function buildHistory() {
   }
   for (const m of msgs.slice(from)) {
     if (m.role === 'user') {
-      const um = { role: 'user', content: m.content }
+      const um = { role: 'user', content: (m.shellCtx ? m.shellCtx + '\n\n' : '') + m.content }
       for (const a of m.attach || []) if (a.kind === 'text') um.content += `\n\n--- file: ${a.name}${a.cut ? ' (cut short to fit)' : ''} ---\n${a.text}\n--- end of ${a.name} ---`
       const imgs = (m.attach || []).filter(a => a.kind === 'image' && (caps.get(cfg.model) || []).includes('vision'))
         .map(a => { try { return readFileSync(a.path).toString('base64') } catch { return null } }).filter(Boolean)
@@ -1493,18 +1592,53 @@ function textToolCalls(text) {
 
 // one streamed reply from the model; returns its text and any tool calls it made
 async function streamRound(convo, tools, msg) {
-  const body = { model: msg.model, messages: convo, stream: true }
-  if (tools) body.tools = TOOLS
-  if (cfg.think !== null) body.think = cfg.think
-  const o = modelOptions()
-  if (Object.keys(o).length) body.options = o
-  if (cfg.keep_alive != null) body.keep_alive = cfg.keep_alive
-  const res = await fetch(OLLAMA + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: msg.g.ctrl.signal })
-  if (!res.ok) throw new Error(await errorText(res))
+  const llama = isLlama(msg.model)
+  let url, body
+  if (llama) {
+    await ensureLlama(msg.model, msg.g.ctrl.signal)
+    url = LLAMA_URL + '/v1/chat/completions'
+    body = { messages: toOpenAI(convo), stream: true }
+    if (tools) body.tools = TOOLS
+    if (cfg.think !== null) body.chat_template_kwargs = { enable_thinking: !!cfg.think }
+    for (const k of ['temperature', 'top_p', 'top_k', 'repeat_penalty']) if (cfg[k] != null) body[k] = cfg[k]
+    if (cfg.num_predict != null) body.max_tokens = cfg.num_predict
+  } else {
+    url = OLLAMA + '/api/chat'
+    body = { model: msg.model, messages: convo, stream: true }
+    if (tools) body.tools = TOOLS
+    if (cfg.think !== null) body.think = cfg.think
+    const o = modelOptions()
+    if (Object.keys(o).length) body.options = o
+    if (cfg.keep_alive != null) body.keep_alive = cfg.keep_alive
+  }
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: msg.g.ctrl.signal })
+  if (!res.ok) {
+    const err = await errorText(res)
+    throw new Error(typeof err === 'string' ? err : err?.message || JSON.stringify(err))
+  }
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = '', content = '', looped = false
-  const toolCalls = []
+  const toolCalls = [], llamaCalls = [] // llama-server streams tool calls in pieces, by index
+  // one line of the stream -> ollama's shape: { message: { thinking, content, tool_calls }, done, eval_count, … }
+  const parse = line => {
+    if (!llama) return JSON.parse(line)
+    if (!line.startsWith('data:')) return null
+    const data = line.slice(5).trim()
+    if (data === '[DONE]') return null
+    const c = JSON.parse(data)
+    if (c.error) return { error: c.error.message || JSON.stringify(c.error) }
+    const ch = c.choices?.[0] || {}, d = ch.delta || {}
+    for (const tc of d.tool_calls || []) {
+      const slot = llamaCalls[tc.index ?? llamaCalls.length] ||= { name: '', args: '' }
+      if (tc.function?.name) slot.name += tc.function.name
+      if (tc.function?.arguments) slot.args += tc.function.arguments
+    }
+    const j = { message: { thinking: d.reasoning_content || '', content: d.content || '' } }
+    if (c.timings) Object.assign(j, { done: true, eval_count: c.timings.predicted_n, eval_duration: c.timings.predicted_ms * 1e6, prompt_eval_count: (c.timings.prompt_n || 0) + (c.timings.cache_n || 0) })
+    else if (ch.finish_reason && c.usage) Object.assign(j, { done: true, prompt_eval_count: c.usage.prompt_tokens, eval_count: c.usage.completion_tokens })
+    return j
+  }
   while (!looped) {
     const { value, done } = await reader.read()
     if (done) break
@@ -1514,7 +1648,8 @@ async function streamRound(convo, tools, msg) {
       const line = buf.slice(0, nl).trim()
       buf = buf.slice(nl + 1)
       if (!line) continue
-      const j = JSON.parse(line)
+      const j = parse(line)
+      if (!j) continue
       if (j.error) throw new Error(j.error)
       const m = j.message || {}
       if (m.thinking) {
@@ -1548,6 +1683,12 @@ async function streamRound(convo, tools, msg) {
         msg.stats = { ...j, eval_count: (s?.eval_count || 0) + (j.eval_count || 0), eval_duration: (s?.eval_duration || 0) + (j.eval_duration || 0) }
       }
     }
+  }
+  for (const c of llamaCalls) {
+    if (!c?.name) continue
+    let args = {}
+    try { args = c.args ? JSON.parse(c.args) : {} } catch { args = { query: c.args } }
+    toolCalls.push({ function: { name: c.name, arguments: args } })
   }
   if (tools && !toolCalls.length && content.includes('<tool_call>')) {
     const { calls, clean } = textToolCalls(content)
@@ -1630,7 +1771,9 @@ async function send(text, opts = {}) {
   const files = attach.filter(a => !a.error)
   if (files.some(a => a.kind === 'image') && !(await modelCaps(cfg.model)).includes('vision'))
     note(`${shortModel(cfg.model)} can't see images, so they'll be skipped. try a vision model (gemma4, qwen2.5vl, llava).`, true)
-  msgs.push({ role: 'user', content: text, time: Date.now(), opts, ...(files.length ? { attach: files } : {}) })
+  // `!command` output since your last message goes to the model with this one, like Claude Code's bash mode
+  const shellCtx = shellContext()
+  msgs.push({ role: 'user', content: text, time: Date.now(), opts, ...(files.length ? { attach: files } : {}), ...(shellCtx ? { shellCtx } : {}) })
   const msg = { role: 'assistant', model: cfg.model, content: '', thinking: '', stats: null, start: Date.now(), chunks: 0, steps: [], trail: [] }
   // the reply belongs to this tab, its chat and its message list, even if you switch tabs while it runs
   const tab = tabs[tabIdx], list = msgs, ch = chat, here = () => tabs[tabIdx] === tab || !tab
@@ -1644,18 +1787,18 @@ async function send(text, opts = {}) {
   try {
     if (isClaude(msg.model)) {
       // Claude Code does its own web search, tools and memory; lilith just shows it
-      const system = [cfg.sass ? HER_PERSONA : '', cfg.system].filter(Boolean).join('\n\n')
-      await (opts.ccCommand ? claudeReply(text, msg, system, ch, true) : claudeReply(claudePrompt(text, files, past), msg, system, ch))
+      const system = [cfg.sass ? HER_PERSONA : '', cfg.study ? studyPrompt(cfg.study) : '', cfg.system].filter(Boolean).join('\n\n')
+      await (opts.ccCommand ? claudeReply(text, msg, system, ch, true) : claudeReply(claudePrompt((shellCtx ? shellCtx + '\n\n' : '') + text, files, past), msg, system, ch))
       msg.answer = msg.content
     } else {
     let tools = cfg.web && (await modelCaps(msg.model)).includes('tools')
-    const system = [cfg.sass ? HER_PERSONA : '', tools || opts.search ? webPrompt() : '', cfg.system].filter(Boolean).join('\n\n')
+    const system = [cfg.sass ? HER_PERSONA : '', cfg.study ? studyPrompt(cfg.study) : '', tools || opts.search ? webPrompt() : '', cfg.system].filter(Boolean).join('\n\n')
     const convo = [...(system ? [{ role: "system", content: system }] : []), ...past]
     // lookups the app does up front, so they happen whatever the model decides:
     // a forced search (/search, ?question, /web always) and any links in the message
     if (cfg.web || opts.search) {
       const pre = []
-      const q = opts.search || (cfg.web === 'always' ? text : '')
+      const q = opts.search || (cfg.web === 'always' ? opts.query ?? text : '') // query: what to search instead of the message ('' = nothing)
       if (q) pre.push({ function: { name: 'web_search', arguments: { query: q.slice(0, 300) } } })
       for (const url of [...new Set(text.match(URL_RE) || [])].slice(0, 3)) pre.push({ function: { name: 'fetch_url', arguments: { url: url.replace(/[.,;:!?]+$/, '') } } })
       if (pre.length) await execCalls(pre, convo, msg, tools)
@@ -1691,7 +1834,10 @@ async function send(text, opts = {}) {
     if (e.name === 'AbortError' && g.ctrl.signal.aborted) { msg.stopped = true; say(sass(HER.stop, 'okay, stopping~')); setMood('calm', 1) }
     else {
       msg.error = String(e.message || e)
-      if (/fetch failed|ECONNREFUSED/.test(msg.error)) { msg.error = `can't reach ollama at ${OLLAMA}`; info.offline = true }
+      if (/fetch failed|ECONNREFUSED/.test(msg.error)) {
+        if (isLlama(msg.model)) { msg.error = `can't reach llama-server at ${LLAMA_URL}`; stopLlama() }
+        else { msg.error = `can't reach ollama at ${OLLAMA}`; info.offline = true }
+      }
       if (/does not support thinking/.test(msg.error)) msg.error += ' (try /think auto)'
       say(sass(HER.error, 'something went wrong… ☾'))
       setMood('worried', 60)
@@ -1708,6 +1854,62 @@ async function send(text, opts = {}) {
     // finished in a tab you're not looking at: say which one
     if (!here() && !msg.stopped) { tab.unread = true; const n = tabs.indexOf(tab) + 1; if (n) say(sass([`tab ${n} finished. go look ♱`, `tab ${n} is done, darling ✧`], `tab ${n} is done~ ♡`)) }
   }
+}
+
+// ---------------------------------------------------------------- ! shell mode
+// `!git status` runs the command right here (PowerShell on Windows, your $SHELL elsewhere), shows its
+// output in the chat, and hands that output to the model with your next message. It never waits on a reply.
+const SHELL_KEEP = 20000 // characters of output kept
+const SHELL_CTX = 8000 // characters of it the model gets (the end, where errors usually are)
+const SHELL_TIMEOUT = 120000
+const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g
+function runShell(cmdline) {
+  const list = msgs, ch = chat, model = cfg.model
+  const m = { role: 'note', content: `$ ${cmdline}`, shell: { cmd: cmdline, out: '', running: true, start: Date.now() } }
+  list.push(m); scroll = 0
+  const win = process.platform === 'win32'
+  const clean = s => s.replace(ANSI_RE, '').replace(/\r\n?/g, '\n')
+  return new Promise(resolve => {
+    let p
+    try {
+      // PowerShell 5.1 writes piped output in the console code page (437, 949…): ask for UTF-8 so non-ASCII text survives
+      const psCmd = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; ' + cmdline
+      p = spawn(win ? 'powershell.exe' : process.env.SHELL || 'sh', win ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psCmd] : ['-c', cmdline], { cwd: process.cwd(), windowsHide: true, env: { ...process.env, NO_COLOR: '1' } })
+    } catch (e) { Object.assign(m.shell, { out: String(e.message || e), code: -1, running: false }); resolve(); return }
+    // one decoder per stream, so a character split across two chunks isn't mangled
+    const reader = () => { const dec = new StringDecoder('utf8'); return d => { const s = dec.write(d); if (s && m.shell.out.length < SHELL_KEEP) { m.shell.out = clean(m.shell.out + s).slice(0, SHELL_KEEP); m.content = `$ ${cmdline}\n${m.shell.out}` } } }
+    p.stdout.on('data', reader()); p.stderr.on('data', reader())
+    // on Windows p.kill() only ends powershell.exe, and anything it started keeps the pipes open: kill the whole tree
+    m.shell.kill = () => {
+      m.shell.killed = true
+      try { if (win && p.pid) spawn('taskkill', ['/T', '/F', '/PID', String(p.pid)], { windowsHide: true }).on('error', () => {}); else p.kill() } catch {}
+    }
+    const timer = setTimeout(() => { m.shell.timedOut = true; m.shell.kill() }, SHELL_TIMEOUT)
+    let over = false
+    const done = code => {
+      if (over) return
+      over = true; clearTimeout(timer)
+      Object.assign(m.shell, { running: false, code: code ?? -1, end: Date.now(), out: m.shell.out.trimEnd() })
+      delete m.shell.kill
+      m.content = `$ ${cmdline}\n${m.shell.out}`
+      saveSession(list, ch, model)
+      resolve()
+    }
+    p.on('error', e => { m.shell.out += (m.shell.out ? '\n' : '') + String(e.message || e); done(-1) })
+    p.on('close', done)
+    // a grandchild that outlives the shell can still hold the pipes open; don't wait on it forever
+    p.on('exit', code => setTimeout(() => { p.stdout.destroy(); p.stderr.destroy(); done(code) }, 1000))
+  })
+}
+// the shell output you haven't sent yet (everything after your last message)
+function shellContext(list = msgs) {
+  const from = list.findLastIndex(m => m.role === 'user') + 1
+  const fence = '```'
+  return list.slice(from).filter(m => m.shell && !m.shell.running).map(({ shell: sh }) => {
+    const out = sh.out.length > SHELL_CTX ? '…\n' + sh.out.slice(-SHELL_CTX) : sh.out
+    const how = sh.code ? ` (exit code ${sh.code}${sh.timedOut ? ', timed out' : ''})` : ''
+    return `I ran this in my shell${how}:\n${fence}\n$ ${sh.cmd}\n${out || '(no output)'}\n${fence}`
+  }).join('\n\n')
 }
 
 // ---------------------------------------------------------------- commands
@@ -1729,6 +1931,11 @@ const COMMANDS = [
   ['/translate', '<language> translate the last reply'],
   ['/tldr', 'one-line summary of the last reply'],
   ['/summarize', 'bullet-point summary of the whole chat'],
+  ['/study', '<topic|off> tutor mode: it teaches step by step and checks you understood'],
+  ['/teach', '<topic> a lesson from zero, one step at a time'],
+  ['/quiz', '[topic] quiz you one question at a time and grade your answers'],
+  ['/flashcards', '[topic] question/answer cards from this chat or a topic'],
+  ['/notes', 'study notes from this chat (/save keeps them)'],
   ['/settings', 'model, context, memory, temperature, look… (ctrl+s)'],
   ['/system', '<text> set the system prompt (/system off clears it)'],
   ['/think', 'on | off | auto  ask the model to think (thinking models)'],
@@ -1967,6 +2174,30 @@ async function command(line) {
       send(ask)
       break
     }
+    case '/study': {
+      if (!arg) { note(cfg.study ? `studying ${cfg.study}. /teach, /quiz and /flashcards use it. /study off ends it.` : 'usage: /study <topic>, e.g. /study organic chemistry'); break }
+      if (arg === 'off' || arg === 'stop') { cfg.study = ''; saveCfg(); note('study mode off'); say(sass(HER.studyOff, 'study break~ ☾')); break }
+      cfg.study = arg; saveCfg()
+      note(`study mode: ${arg}. the model tutors you now (in every tab). try /teach, /quiz, /flashcards, /notes. /study off ends it.`)
+      say(sass(HER.study(arg), `let's learn ${arg} together~ ✧`))
+      break
+    }
+    case '/teach': case '/quiz': case '/flashcards': case '/notes': {
+      if (gen) { note('still answering. esc stops it first.'); break }
+      const hasChat = msgs.some(m => m.role === 'assistant' && m.content)
+      // what it's about: the topic you name, else this chat, else the /study topic
+      const about = arg || (hasChat ? 'what we have covered in this conversation' : cfg.study)
+      if (cmd === '/teach' && !(arg || cfg.study)) { note('usage: /teach <topic>, e.g. /teach recursion'); break }
+      if (cmd === '/notes' && !hasChat) { note('nothing to take notes on yet. chat first, or /teach <topic>'); break }
+      if (!about) { note(`usage: ${cmd} <topic>, or use it after chatting about something`); break }
+      await send({
+        '/teach': `Teach me ${arg || cfg.study} from zero. Start with the single most important idea, explain it simply with an example, then stop and ask me one question to check I understood before moving on. Go one step at a time and wait for my answer each time.`,
+        '/quiz': `Quiz me on ${about}. Ask one question at a time and wait for my answer. After each answer, say whether I was right, correct me briefly if not, then ask the next question. Mix easy and harder questions. After 5 questions, give my score and tell me what to review.`,
+        '/flashcards': `Make 10 flashcards on ${about}. One per line, exactly in the form "Q: … | A: …". Keep each answer short. Cover the most important facts and ideas, nothing else.`,
+        '/notes': `Turn ${arg ? arg + ' as we discussed it' : 'this conversation'} into concise study notes in markdown: a heading per topic, the key ideas as short bullets, important terms in bold with one-line definitions, and a short "remember" list at the end.`,
+      }[cmd], { query: cmd === '/notes' ? '' : arg || (hasChat ? '' : cfg.study) }) // /web always searches the topic, not the instructions
+      break
+    }
     case '/prev': case '/back': case '/previous':
       stepChat(1); break
     case '/next':
@@ -2038,6 +2269,15 @@ async function command(line) {
 // Unload every other model from memory (frees VRAM for the new one), then load the new one so the first reply is quick.
 async function switchModel(name) {
   if (isClaude(name)) { note(`switched to ${name} · runs through Claude Code on your Claude login, with full access to files and commands in ${process.cwd()}`); return }
+  if (isLlama(name)) {
+    note(`switched to ${name} · starting llama-server and loading it into VRAM (ollama's models are unloaded first)…`)
+    try {
+      await ensureLlama(name)
+      note(`${shortModel(name)} is ready · llama.cpp at ${LLAMA_URL} · ctx ${kfmt(llamaProc?.ctx || cfg.ctx)}`)
+    } catch (e) { note(`couldn't load ${name}: ${e.message}`, true) }
+    return
+  }
+  if (stopLlama()) note('stopped llama-server to free its VRAM')
   await refreshPs()
   const old = info.ps.map(p => p.name).filter(n => n !== name)
   const freed = []
@@ -2099,6 +2339,7 @@ const SETTINGS = [
   { key: 'searxng', label: 'SearXNG address', text: true, show: v => v || 'auto (127.0.0.1:8888)', help: 'your local search engine. r resets it to auto.', apply: () => detectEngine() },
   { sec: 'look' },
   { key: 'mascot', label: 'Mascot', values: ['her', 'classic'], show: v => v, help: 'lilith or the classic mascot.', apply: () => { fullRedraw = true; if (!isHer()) placeSparkles(sprite) } },
+  { key: 'intro', label: 'Startup intro', values: BOOL, show: onOff, help: 'the glitchy LILITH logo when she opens. any key skips it.' },
   { key: 'sass', label: 'Sass', values: BOOL, show: onOff, help: 'the model answers in her voice too (and swears).' },
   { key: 'cursive', label: 'Italic text', values: BOOL, show: onOff, help: 'slanted text in the chat, labels and notes. off = everything upright.', apply: () => { fullRedraw = true } },
   { key: 'glass', label: 'See-through background', values: BOOL, show: onOff, help: 'lets a translucent terminal profile show through.', apply: () => { fullRedraw = true } },
@@ -2136,7 +2377,8 @@ function activateSetting(s) {
 
 // --- copy: every message, newest last
 function copyItems() {
-  return msgs.filter(m => m.role === 'user' || (m.role === 'assistant' && m.content)).map(m => {
+  return msgs.filter(m => m.role === 'user' || (m.role === 'assistant' && m.content) || (m.shell && !m.shell.running)).map(m => {
+    if (m.shell) return { who: 'shell', user: false, text: m.content, code: m.shell.out ? [m.shell.out] : [], thinking: '' }
     const text = m.role === 'user' ? m.content : splitThink(m).content
     return { who: m.role === 'user' ? 'you' : shortModel(m.model), user: m.role === 'user', text, code: codeBlocks(text), thinking: m.role === 'user' ? '' : splitThink(m).thinking }
   }).filter(x => x.text.trim())
@@ -2447,7 +2689,7 @@ function inline(s, fg, at) {
     const w = cw(cp)
     if (w) out.push({ ch, w, fg: code ? C.code : bold ? C.bright : fg, at: at | (bold ? B : 0) })
   }
-  return out
+  return withSwatches(out)
 }
 function wrapCells(cells, width) {
   const lines = []
@@ -2472,20 +2714,113 @@ function wrapCells(cells, width) {
 }
 const cellsW = cells => cells.reduce((a, c) => a + c.w, 0)
 const sp = (fg = C.ghost) => ({ ch: ' ', w: 1, fg, at: 0 })
-// chat palette, blended from the mascot colors
+// ---------------------------------------------------------------- colour swatches
+// #f39, #ff3399, #ff339980, 0xff3399, rgb(255 51 153), rgba(…), hsl(330 100% 60%) get a little block of
+// that colour drawn after them, in replies, code blocks, diffs and the input box (it updates as you type).
+// 3- and 4-digit hex needs a letter in it, so issue numbers like #123 stay plain.
+const COLOR_RE = /(?<![\w&#])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])|\b0x[\da-f]{6}(?![\w])|\b(?:rgba?|hsla?)\(\s*-?[\d.]+(?:deg|%)?(?:\s*[,\s]\s*[\d.]+%?){2}(?:\s*[,/]\s*[\d.]+%?)?\s*\)/gi
+const mayHaveColor = s => /#|0x|rgb|hsl/i.test(s)
+function parseColor(s) {
+  let r, g, b, a = 1, m
+  if ((m = /^#([\da-f]+)$/i.exec(s))) {
+    let h = m[1]
+    if (h.length <= 4) { if (!/[a-f]/i.test(h)) return null; h = [...h].map(c => c + c).join('') }
+    r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16)
+    if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255
+  } else if ((m = /^0x([\da-f]{6})$/i.exec(s))) {
+    const n = parseInt(m[1], 16); r = n >> 16; g = (n >> 8) & 255; b = n & 255
+  } else if ((m = /^(rgba?|hsla?)\((.*)\)$/i.exec(s))) {
+    const p = m[2].split(/[\s,/]+/).filter(Boolean)
+    if (p.length < 3) return null
+    const num = (v, max) => v.endsWith('%') ? parseFloat(v) / 100 * max : parseFloat(v)
+    if (p[3] != null) a = num(p[3], 1)
+    if (m[1][0].toLowerCase() === 'r') { r = num(p[0], 255); g = num(p[1], 255); b = num(p[2], 255) }
+    else {
+      const h = ((parseFloat(p[0]) % 360) + 360) % 360, sat = parseFloat(p[1]) / 100, l = parseFloat(p[2]) / 100
+      const f = n => { const k = (n + h / 30) % 12; return 255 * (l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) }
+      r = f(0); g = f(8); b = f(4)
+    }
+  } else return null
+  if ([r, g, b, a].some(Number.isNaN)) return null
+  const c8 = v => Math.max(0, Math.min(255, Math.round(v)))
+  const col = (c8(r) << 16) | (c8(g) << 8) | c8(b)
+  return a < 1 ? mix(C.bg, col, Math.max(0, a)) : col
+}
+// a no-break space (so wrapping never splits it from its colour) and two solid cells
+const swatchCells = col => [{ ch: ' ', w: 1, fg: col, at: 0 }, { ch: '█', w: 1, fg: col, bg: col, at: 0 }, { ch: '█', w: 1, fg: col, bg: col, at: 0 }]
+function withSwatches(cells) {
+  if (!cells.length) return cells
+  const s = cells.map(c => c.ch).join('')
+  if (!mayHaveColor(s)) return cells
+  const at = new Map() // string offset -> cell index
+  let off = 0
+  cells.forEach((c, k) => { at.set(off, k); off += c.ch.length })
+  at.set(off, cells.length)
+  const out = []
+  let k = 0
+  for (const m of s.matchAll(COLOR_RE)) {
+    const col = parseColor(m[0]), end = at.get(m.index + m[0].length)
+    if (col == null || end == null) continue
+    while (k < end) out.push(cells[k++])
+    out.push(...swatchCells(col))
+  }
+  while (k < cells.length) out.push(cells[k++])
+  return out
+}
+// the same for the input box: which code-point index each colour ends at
+function swatchEnds(inp) {
+  const s = inp.join('')
+  if (!mayHaveColor(s)) return null
+  const at = new Map()
+  let off = 0
+  inp.forEach((ch, i) => { at.set(off, i); off += ch.length })
+  at.set(off, inp.length)
+  const ends = new Map()
+  for (const m of s.matchAll(COLOR_RE)) { const col = parseColor(m[0]); if (col != null) ends.set(at.get(m.index + m[0].length), col) }
+  return ends.size ? ends : null
+}
+// chat palette (lilith-colors.txt)
 const P = {
-  bubble: mix(C.bg, C.lav, 0.16), // your messages
-  bar: mix(C.bg, C.rose, 0.55), // accent bar beside replies
-  codeHead: mix(C.codebg, C.lav, 0.14),
-  quote: mix(C.bg, C.lav, 0.5),
-  inputBg: mix(C.bg, C.rose, 0.07),
+  bubble: 0x211b2c, // your messages
+  bar: 0x831f42, // accent bar beside replies
+  codeHead: 0x261d32, // code block header bar
+  quote: 0x574974,
+  inputBg: 0x180912,
 }
 // ---------------------------------------------------------------- syntax colours (code blocks and Claude's edits)
 // A small tokenizer, not a parser: comments, strings, numbers, keywords, calls, types and keys get their
 // own colour, like Claude Code's previews. Block comments carry over lines through `state`.
 const SYN = {
-  kw: 0xc792ea, str: 0xc3e88d, num: 0xf78c6c, com: 0x6f6a80, fn: 0x82aaff, type: 0xffcb6b, key: 0x89ddff, punct: 0x9a96a8, plain: 0xe6e1f0,
-  addBg: 0x1f3a2a, delBg: 0x45202a, addFg: 0x8fe3a0, delFg: 0xff9aa8, hunk: 0x7fd4e6,
+  // Claude Code's own dark syntax theme (Monokai Extended) and its diff colours, read out of the claude binary:
+  // keywords and operators pink, storage words (const, function, class…) cyan, functions/types/keys green,
+  // strings yellow, numbers purple, comments olive grey, the rest off-white
+  // lilith's code blocks: one colour for all code text, no per-keyword highlighting (comments stay italic)
+  kw: C.code, storage: C.code, str: C.code, num: C.code, com: C.code, fn: C.code, type: C.code, key: C.code, op: C.code, punct: C.code, plain: C.code, prop: C.code,
+  // diff rows: loud. ~70% brighter than the last emerald/crimson (saturation was already maxed), so the text
+  // on them is bold white instead of syntax colours, which would drown on a bright background
+  // lilith's diffs: wine-red removed, dark-teal added; the exact change gets a brighter word highlight,
+  // a rejected edit is dimmed; signs use the error/success text colours
+  addBg: 0x123a3a, delBg: 0x4a0f22, addWord: 0x1d6464, delWord: 0x7c1838, addDim: 0x0d2526, delDim: 0x2e0b17,
+  addFg: C.teal, delFg: C.blood, diffText: C.code, hunk: C.lav,
+}
+// Claude Code's dark theme (the UI colours), for the claude tab's spinner, tool dots, modes and shell mode
+const CCT = {
+  // nyx violet (lilith-colors.txt); the spinner stays rose, per lilith's palette
+  accent: 0xb48cff, deep: 0x4b2a7a, orchid: 0xd6a8ff, soft: 0x8f84c9, bone: 0xe8e0f0, night: 0x0b0713, net: 0x7fd1c7,
+  claude: C.rose, shimmer: mix(C.rose, C.bright, 0.5), error: 0xff3355, success: 0x7fd1c7, warning: C.gold, inactive: 0x8f84c9, subtle: 0x4b2a7a,
+  autoAccept: 0xd6a8ff, planMode: C.lav, permission: 0x8f84c9, bashBorder: C.rose,
+}
+// its spinner: these glyphs forward then back (the * variant is what it uses outside Ghostty), one every 120ms
+const SPIN = (process.env.TERM === 'xterm-ghostty' ? ['·', '✢', '✳', '✶', '✻', '✽'] : ['·', '✢', '*', '✶', '✻', '✽'])
+const SPIN_FRAMES = [...SPIN, ...SPIN.slice().reverse()]
+const spinGlyph = () => SPIN_FRAMES[Math.floor(Date.now() / 120) % SPIN_FRAMES.length]
+// and its verbs, one picked per reply
+const SPIN_VERBS = ['Accomplishing', 'Actioning', 'Actualizing', 'Architecting', 'Baking', 'Beaming', "Beboppin'", 'Befuddling', 'Billowing', 'Blanching', 'Bloviating', 'Boogieing', 'Boondoggling', 'Booping', 'Bootstrapping', 'Brewing', 'Bunning', 'Burrowing', 'Calculating', 'Caramelizing', 'Cascading', 'Catapulting', 'Cerebrating', 'Channeling', 'Choreographing', 'Churning', 'Clauding', 'Coalescing', 'Cogitating', 'Combobulating', 'Composing', 'Computing', 'Concocting', 'Considering', 'Contemplating', 'Cooking', 'Crafting', 'Creating', 'Crunching', 'Crystallizing', 'Cultivating', 'Deciphering', 'Deliberating', 'Determining', 'Dilly-dallying', 'Discombobulating', 'Doing', 'Doodling', 'Drizzling', 'Ebbing', 'Effecting', 'Elucidating', 'Embellishing', 'Enchanting', 'Envisioning', 'Fermenting', 'Fiddle-faddling', 'Finagling', 'Flambéing', 'Flibbertigibbeting', 'Flowing', 'Flummoxing', 'Fluttering', 'Forging', 'Forming', 'Frolicking', 'Frosting', 'Gallivanting', 'Galloping', 'Garnishing', 'Generating', 'Gesticulating', 'Germinating', 'Gitifying', 'Grooving', 'Gusting', 'Harmonizing', 'Hashing', 'Hatching', 'Herding', 'Honking', 'Hullaballooing', 'Hyperspacing', 'Ideating', 'Imagining', 'Improvising', 'Incubating', 'Inferring', 'Infusing', 'Ionizing', 'Jitterbugging', 'Julienning', 'Kerfuffling', 'Kneading', 'Leavening', 'Levitating', 'Lollygagging', 'Manifesting', 'Marinating', 'Meandering', 'Metamorphosing', 'Misting', 'Moonwalking', 'Moseying', 'Mulling', 'Mustering', 'Nebulizing', 'Nesting', 'Newspapering', 'Noodling', 'Nucleating', 'Onioning', 'Orbiting', 'Orchestrating', 'Osmosing', 'Perambulating', 'Percolating', 'Perusing', 'Philosophizing', 'Photosynthesizing', 'Polishing', 'Pollinating', 'Pondering', 'Pontificating', 'Pouncing', 'Precipitating', 'Prestidigitating', 'Processing', 'Proofing', 'Propagating', 'Puttering', 'Puzzling', 'Quantumizing', 'Razzle-dazzling', 'Razzmatazzing', 'Recombobulating', 'Reticulating', 'Roosting', 'Ruminating', 'Sautéing', 'Scampering', 'Schlepping', 'Scurrying', 'Seasoning', 'Shenaniganing', 'Shimmying', 'Simmering', 'Skedaddling', 'Sketching', 'Slithering', 'Smooshing', 'Sock-hopping', 'Spelunking', 'Spinning', 'Sprouting', 'Stewing', 'Sublimating', 'Swirling', 'Swooping', 'Symbioting', 'Synthesizing', 'Tempering', 'Thinking', 'Thundering', 'Tinkering', 'Tomfoolering', 'Topsy-turvying', 'Transfiguring', 'Transmogrifying', 'Transmuting', 'Twisting', 'Undulating', 'Unfurling', 'Unraveling', 'Vibing', 'Waddling', 'Wandering', 'Warping', 'Whatchamacalliting', 'Whirlpooling', 'Whirring', 'Whisking', 'Wibbling', 'Working', 'Wrangling', 'Zesting', 'Zigzagging']
+// the verb with a brighter glimmer sweeping across it; red creeps in when nothing has arrived for a while
+function glimmer(text, base, shine) {
+  const chars = Array.from(text), span = chars.length + 6
+  const pos = Math.floor(Date.now() / 70) % span - 3
+  return chars.map((ch, k) => { const d = Math.abs(k - pos); return { ch, w: cw(ch.codePointAt(0)) || 1, fg: d === 0 ? shine : d === 1 ? mix(base, shine, 0.55) : base, at: 0 } })
 }
 const LANG_ALIAS = { js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', javascript: 'js', typescript: 'js', json: 'json', jsonc: 'json',
   py: 'py', python: 'py', sh: 'sh', bash: 'sh', zsh: 'sh', shell: 'sh', console: 'sh', ps1: 'ps', powershell: 'ps', pwsh: 'ps', bat: 'bat', cmd: 'bat',
@@ -2510,7 +2845,11 @@ const KW = {
 }
 const KWSET = Object.fromEntries(Object.entries(KW).map(([k, v]) => [k, new Set(v.split(' ').filter(Boolean))]))
 const KWSET_CI = { sql: true, bat: true, ps: true }
-function syntaxCells(raw, lang, state = {}) {
+// Claude Code colours these declaration words cyan (its "_storage" set) and literals purple, not keyword pink
+const STORAGE = new Set(['const', 'let', 'var', 'function', 'class', 'type', 'interface', 'enum', 'namespace', 'module', 'def', 'fn', 'func', 'struct', 'trait', 'impl'])
+const LITERAL = new Set(['true', 'false', 'null', 'undefined', 'None', 'True', 'False', 'nil', 'nullptr', 'NaN', 'Infinity'])
+const syntaxCells = (raw, lang, state = {}) => withSwatches(syntaxTokens(raw, lang, state))
+function syntaxTokens(raw, lang, state = {}) {
   const out = []
   const push = (s, fg, at = 0) => { for (const ch of s) { const w = cw(ch.codePointAt(0)); if (w) out.push({ ch, w, fg, at }) } }
   const line = raw.replace(/\t/g, '  ')
@@ -2551,25 +2890,56 @@ function syntaxCells(raw, lang, state = {}) {
       const after = line.slice(i + w.length)
       const low = KWSET_CI[lang] ? w.toLowerCase() : w
       let fg = SYN.plain
-      if (kws.has(low)) fg = SYN.kw
+      if (kws.has(low)) fg = STORAGE.has(low) ? SYN.storage : LITERAL.has(low) ? SYN.num : SYN.kw
       else if (lang === 'yaml' && /^\s*:/.test(after) && !line.slice(0, i).trim().replace(/^-\s*/, '')) fg = SYN.key
       else if (lang === 'css' && /^\s*:/.test(after)) fg = SYN.key
       else if (/^\s*\(/.test(after)) fg = SYN.fn
       else if (/^[A-Z][a-z]/.test(w) && lang !== 'sh') fg = SYN.type
-      else if ((lang === 'sh' || lang === 'ps') && /^\$/.test(w)) fg = SYN.key
-      else if (line[i - 1] === '.') fg = SYN.key
+      else if ((lang === 'sh' || lang === 'ps') && /^\$/.test(w)) fg = SYN.prop // variables stay plain in Monokai
+      else if (line[i - 1] === '.') fg = SYN.prop
       push(w, fg); i += w.length; continue
     }
-    push(rest[0], /[{}()[\];,.:=<>+\-*/%!&|^~?]/.test(rest[0]) ? SYN.punct : SYN.plain); i++
+    push(rest[0], /[=<>+\-*/%!&|^~?]/.test(rest[0]) ? SYN.op : SYN.punct); i++
   }
   return out
 }
 // one line of a diff: + green, - red (tinted background), @@ cyan; the code itself still coloured
-function diffLine(kind, text, lang, width) {
-  const bg = kind === '+' ? SYN.addBg : kind === '-' ? SYN.delBg : null
-  const sign = { ch: kind === ' ' ? ' ' : kind === '-' ? '−' : kind, w: 1, fg: kind === '+' ? SYN.addFg : kind === '-' ? SYN.delFg : C.dim, at: B }
-  const body = kind === '@' ? toCells(text, SYN.hunk, IT) : syntaxCells(text, lang)
+// span: [from, to) of the exact change, in characters of text; dim: a rejected edit
+function diffLine(kind, text, lang, width, span = null, dim = false) {
+  const add = kind === '+', del = kind === '-'
+  const bg = add ? (dim ? SYN.addDim : SYN.addBg) : del ? (dim ? SYN.delDim : SYN.delBg) : null
+  const sign = { ch: kind === ' ' ? ' ' : del ? '−' : kind, w: 1, fg: dim ? C.dim : add ? SYN.addFg : del ? SYN.delFg : C.dim, at: B }
+  let body
+  if (kind === '@') body = toCells(text, SYN.hunk, IT)
+  else if (bg) {
+    const word = dim ? null : add ? SYN.addWord : SYN.delWord
+    body = []
+    Array.from(text).forEach((ch, i) => {
+      const hi = word && span && i >= span[0] && i < span[1]
+      for (const c of toCells(ch === '\t' ? '  ' : ch, dim ? C.dim : SYN.diffText)) body.push(hi ? { ...c, bg: word } : c)
+    })
+    body = withSwatches(body)
+  } else body = lang ? syntaxCells(text, lang) : withSwatches(toCells(text, SYN.plain))
   return wrapCells([sign, sp(), ...body], width).map(cells => ({ cells, bg }))
+}
+// the exact change in each removed/added pair: the i-th '-' of a run is paired with the i-th '+' after it, and
+// what's between their common prefix and suffix is highlighted (nothing when the whole line changed)
+function diffSpans(rows) {
+  const spans = rows.map(() => null)
+  for (let i = 0; i < rows.length;) {
+    if (rows[i][0] !== '-') { i++; continue }
+    let d = i; while (d < rows.length && rows[d][0] === '-') d++
+    let a = d; while (a < rows.length && rows[a][0] === '+') a++
+    for (let k = 0; k < Math.min(d - i, a - d); k++) {
+      const o = Array.from(rows[i + k][1]), n = Array.from(rows[d + k][1])
+      let p = 0; while (p < o.length && p < n.length && o[p] === n[p]) p++
+      let q = 0; while (q < o.length - p && q < n.length - p && o[o.length - 1 - q] === n[n.length - 1 - q]) q++
+      if (p + q === 0) continue // nothing in common: the whole line is the change
+      spans[i + k] = [p, o.length - q]; spans[d + k] = [p, n.length - q]
+    }
+    i = a
+  }
+  return spans
 }
 
 // a markdown table (| a | b |), lined up in columns; too wide = the widest columns are cut short
@@ -2660,7 +3030,7 @@ const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minut
 const secs = ms => (ms / 1000).toFixed(1) + 's'
 const layoutCache = new WeakMap()
 function messageLines(m, width) {
-  const key = `${width}|${cfg.cursive}|${m.content.length}|${(m.thinking || '').length}|${cfg.showThinking}|${!!m.stats}|${m.error}|${m.stopped}|${m.end}`
+  const key = `${width}|${cfg.cursive}|${m.content.length}|${(m.thinking || '').length}|${cfg.showThinking}|${!!m.stats}|${m.error}|${m.stopped}|${m.end}|${m.shell ? `${m.shell.running ? t : 'done'}|${m.shell.code}` : ''}`
   const hit = layoutCache.get(m)
   if (hit && hit.key === key && m !== gen?.msg) return hit.lines
   const L = []
@@ -2668,7 +3038,20 @@ function messageLines(m, width) {
   // replies: a soft rose bar down the left, content two columns in
   const lead = [{ ch: '▎', w: 1, fg: P.bar, at: 0 }, sp()]
   const indent = l => ({ ...l, lead, x: 2 })
-  if (m.role === 'note') {
+  if (m.shell) {
+    // `!command`: the command, then its output on a code background (first 18 lines; ctrl+y copies all of it)
+    const sh = m.shell
+    const spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[t % 10]
+    const bad = !sh.running && sh.code
+    const tail = sh.running ? ` · running ${secs(Date.now() - sh.start)} · esc stops it` : `${bad ? ` · exit ${sh.code}` : ''}${sh.timedOut ? ' · timed out' : sh.killed ? ' · stopped' : ''} · ${secs((sh.end || Date.now()) - sh.start)}`
+    for (const l of wrapCells([...toCells(sh.running ? spin + ' ' : '! ', bad ? C.blood : C.rose, B), ...toCells(sh.cmd, C.bright, B), ...toCells(tail, C.dim, IT)], inner)) L.push({ cells: l })
+    const rows = sh.out ? sh.out.split('\n') : []
+    const SHOW = 18
+    const shown = sh.running ? rows.slice(-SHOW) : rows.slice(0, SHOW)
+    for (const raw of shown) for (const l of wrapCells(withSwatches(toCells(raw.replace(/\t/g, '  '), bad ? C.blood : C.ghost)), inner - 4)) L.push({ x: 2, bw: inner - 2, bg: C.codebg, cells: [sp(), sp(), ...l] })
+    if (rows.length > SHOW) L.push({ x: 2, cells: toCells(`… ${rows.length - SHOW} ${sh.running ? 'earlier' : 'more'} line${rows.length - SHOW === 1 ? '' : 's'} · ctrl+y copies it all`, C.faint, IT) })
+    if (!sh.running) L.push({ x: 2, cells: toCells(!rows.length ? '(no output) · goes to the model with your next message' : 'goes to the model with your next message', C.faint, IT) })
+  } else if (m.role === 'note') {
     for (const raw of m.content.split('\n'))
       for (const l of wrapCells(toCells(raw, m.error ? C.blood : C.dim, m.error ? 0 : IT), inner)) L.push({ cells: [{ ch: m.error ? '!' : '·', w: 1, fg: m.error ? C.blood : C.faint, at: 0 }, { ch: ' ', w: 1, fg: C.dim, at: 0 }, ...l] })
   } else if (m.role === 'user') {
@@ -2702,12 +3085,12 @@ function messageLines(m, width) {
     if (claude && !thinking && m.thinkStart) {
       // Claude often thinks without streaming the text: show how long it thought (and how much), by default
       const dur = secs((m.thinkEnd || Date.now()) - m.thinkStart)
-      L.push(indent({ cells: [...toCells('✻ ', C.gold, B), ...toCells(m.thinkEnd || !running ? `thought for ${dur}${thinkTok}` : `thinking… ${dur}${thinkTok}`, C.dim, IT)] }))
+      L.push(indent({ cells: [...toCells('✻ ', CCT.inactive), ...toCells(m.thinkEnd || !running ? `Thought for ${dur}${thinkTok}` : `Thinking… ${dur}${thinkTok}`, CCT.inactive, IT)] }))
     }
     if (thinking) {
       const live = running && !content
       const dur = m.thinkStart ? secs((m.thinkEnd || Date.now()) - m.thinkStart) : ''
-      if (claude && !cfg.showThinking && !live) L.push(indent({ cells: [...toCells('✻ ', C.gold, B), ...toCells(`thought for ${dur}${thinkTok} · ctrl+t to read it`, C.dim, IT)] }))
+      if (claude && !cfg.showThinking && !live) L.push(indent({ cells: [...toCells('✻ ', CCT.inactive), ...toCells(`Thought for ${dur}${thinkTok} (ctrl+t to show thinking)`, CCT.inactive, IT)] }))
       else if (cfg.showThinking || live) {
         const body = live && !cfg.showThinking ? thinking.split('\n').filter(Boolean).slice(-3).join('\n') : thinking
         L.push(indent({ cells: toCells(live ? `┊ thinking… ${dur}` : `┊ thought for ${dur}`, C.dim, IT) }))
@@ -2723,23 +3106,38 @@ function messageLines(m, width) {
       const what = st.tool ? st.arg : search ? `“${st.arg}”` : st.arg || 'a page'
       const tail = st.status === 'running' ? '…' : st.info ? ` · ${st.info}` : ''
       const fg = st.status === 'error' ? C.blood : C.teal
+      if (st.tool) {
+        // Claude Code's tool line: ⏺ Bash(git status), the dot green when done, red on error, blinking while it runs
+        const dot = st.status === 'running' ? (Math.floor(Date.now() / 500) % 2 ? ' ' : '⏺') : '⏺'
+        const dfg = st.status === 'error' ? CCT.error : st.status === 'running' ? CCT.inactive : CCT.success
+        const info = st.status === 'running' ? '' : st.info ? ` · ${st.info}` : ''
+        for (const l of wrapCells([...toCells(dot + ' ', dfg), ...toCells(st.tool, C.bright, B), ...toCells(st.arg ? `(${st.arg})` : '', C.ghost), ...toCells(info, CCT.inactive)], inner)) L.push(indent({ cells: l }))
+      } else
       for (const l of wrapCells([...toCells(icon + ' ', fg, B), ...toCells(`${verb} ${what}`, fg), ...toCells(tail, C.dim)], inner)) L.push(indent({ cells: l }))
       // an edit: its diff, red and green like Claude Code
       if (st.diff) {
         const d = st.diff
         L.push(indent({ cells: [...toCells('  ⎿ ', C.faint), ...toCells(st.tool === 'Write' ? `wrote ${d.add} line${d.add === 1 ? '' : 's'}` : `${d.add} added, ${d.del} removed`, C.dim, IT)] }))
-        for (const [k, s] of d.rows) for (const l of diffLine(k, s, d.lang, inner - 4)) L.push({ ...indent({ cells: [sp(), sp(), sp(), sp(), ...l.cells] }), bg: l.bg, bw: inner })
+        const spans = diffSpans(d.rows), rejected = st.status === 'error'
+        d.rows.forEach(([k, s], ri) => { for (const l of diffLine(k, s, d.lang, inner - 4, spans[ri], rejected)) L.push({ ...indent({ cells: [sp(), sp(), sp(), sp(), ...l.cells] }), bg: l.bg, bw: inner }) })
         if (d.more) L.push(indent({ cells: toCells(`    … ${d.more} more line${d.more === 1 ? '' : 's'}`, C.faint, IT) }))
       }
     }
     let status = null
     if (claude && running) {
       // Claude Code's status line: what it's doing, for how long, how many tokens (always on in the claude tab)
+      // Claude Code's look: its spinner glyphs, a random verb in claude orange with a glimmer running through it,
+      // turning red when nothing has come in for a few seconds (like its stall warning)
       const g = m.g || gen
-      const doing = g.phase === 'think' ? 'thinking' : g.phase === 'tool' ? `running ${(g.tool || 'a tool').toLowerCase()}` : g.phase === 'answer' ? 'writing' : 'working'
       const toks = Math.round(m.content.length / 4) + (m.thinkTok || 0)
-      const glyph = '·✢✳✶✻✽✻✶✳✢'[t % 10]
-      status = indent({ cells: [...toCells(glyph + ' ', C.gold, B), ...toCells(`${doing}…`, C.gold, IT), ...toCells(` (${secs(Date.now() - m.start)}${toks ? ` · ↓ ${kfmt(toks)} tokens` : ''} · esc to interrupt)`, C.dim)] })
+      m.verb ||= SPIN_VERBS[Math.floor(Math.random() * SPIN_VERBS.length)]
+      const sig = m.content.length + (m.thinking || '').length + (m.steps || []).length * 1000 + (m.thinkTok || 0)
+      if (m.sig !== sig) { m.sig = sig; m.sigAt = Date.now() }
+      const quiet = g.phase === 'tool' ? 0 : Date.now() - (m.sigAt || m.start)
+      const stall = Math.max(0, Math.min(1, (quiet - 3000) / 2000))
+      const base = mix(CCT.claude, CCT.error, stall), shine = mix(CCT.shimmer, CCT.error, stall)
+      const extra = [secs(Date.now() - m.start), toks ? `↓ ${kfmt(toks)} tokens` : '', g.phase === 'think' ? 'thinking' : g.phase === 'tool' && g.tool ? `running ${g.tool}` : '', 'esc to interrupt'].filter(Boolean).join(' · ')
+      status = indent({ cells: [...toCells(spinGlyph() + ' ', base, B), ...glimmer(`${m.verb}…`, base, shine), ...toCells(` (${extra})`, CCT.inactive)] })
     } else if (running && !content && !thinking && !(m.steps || []).length) L.push(indent({ cells: toCells('·'.repeat(1 + (Math.floor(t / 4) % 3)), C.rose) }))
     for (const l of markdown(content, inner, C.ghost)) L.push(indent(l))
     if (status) L.push({ cells: [] }, status)
@@ -2843,7 +3241,10 @@ function infoRows(valW) {
     kv('perms', '◇', v(pm, pm === 'bypass' ? C.gold : C.teal), v(pm === 'bypass' ? ' · no questions asked · /perm' : ' · /perm to change', C.dim))
     return rows
   }
-  if (ps) {
+  if (isLlama(cfg.model)) {
+    const up = llamaProc?.name === cfg.model
+    kv('loaded', '◇', up ? v(llamaProc.ready ? 'llama.cpp · GPU' : 'loading…', llamaProc.ready ? C.teal : C.gold) : v('asleep · wakes when you talk', C.dim), v(up ? ` · ctx ${kfmt(llamaProc.ctx)}` : ''))
+  } else if (ps) {
     const pct = ps.size ? Math.round((ps.size_vram / ps.size) * 100) : 0
     kv('loaded', '◇', v(pct >= 100 ? '100% GPU' : pct <= 0 ? '100% CPU' : `${pct}% GPU / ${100 - pct}% CPU`, pct >= 100 ? C.teal : C.gold), v(ps.context_length ? ` · ctx ${kfmt(ps.context_length)}` : ''))
   } else kv('loaded', '◇', v(gen ? 'loading…' : 'asleep · wakes when you talk', C.dim))
@@ -2853,6 +3254,7 @@ function infoRows(valW) {
   const noTools = caps.has(cfg.model) && !caps.get(cfg.model).includes('tools')
   kv('web', '◇', cfg.web ? (noTools ? v('on · model has no tools', C.gold) : v(`${cfg.web === 'always' ? 'always' : 'on'} · ${ENGINE_NAME[engine]}`, C.teal)) : v('off', C.dim),
     v(cfg.think === null ? '' : ` · think ${cfg.think ? 'on' : 'off'}`, C.dim))
+  if (cfg.study) kv('study', '◇', v(trunc(cfg.study, 28), C.teal))
   kv('chats', '◇', v(`${recentChats().length} saved`), v(chat.id ? ` · “${trunc(chat.title, 22)}”` : ' · new chat', C.dim))
   return rows
 }
@@ -2931,7 +3333,9 @@ function drawLeft(lw) {
   // colour swatches as a row of gems: ⟦ ▀▀ ▀▀ … ⟧
   if (y < H - 2) {
     y = Math.max(y + 1, Math.min(H - 3, y + 1))
-    const sw = [C.wine, C.rose, C.lav, C.ghost, C.gold, C.teal, C.code, C.blood]
+    // the claude tab: her lavender palette (the same colours her portrait wears there)
+    const sw = tabKind() === 'claude' ? [CCT.deep, CCT.accent, CCT.orchid, CCT.soft, CCT.bone, CCT.error, CCT.net, CCT.night]
+      : [C.wine, C.rose, C.lav, C.ghost, C.gold, C.teal, C.code, C.blood]
     let gx = put(2 + Math.max(0, Math.floor((inner - (sw.length * 3 + 3)) / 2)), y, '⟦ ', C.wine, null, 0, avail)
     sw.forEach(c => { gx = put(gx, y, '▀▀', c, mix(c, C.bg, 0.45), 0, avail); gx = put(gx, y, ' ', C.ghost, null, 0, avail) })
     put(gx - 1, y, ' ⟧', C.wine, null, 0, avail)
@@ -2943,7 +3347,10 @@ function inputLayout(width, inp = input, at = cur) {
   const rows = []
   let row = [], rw = 0, cr = 0, cc = 0
   const pushRow = () => { rows.push(row); row = []; rw = 0 }
+  const ends = swatchEnds(inp)
   for (let i = 0; i <= inp.length; i++) {
+    // a colour you're typing gets its swatch right away (drawn before the cursor, so the cursor stays after it)
+    if (ends?.has(i)) for (const c of swatchCells(ends.get(i))) { if (rw + c.w > width) pushRow(); row.push(c); rw += c.w }
     if (i === at) { cr = rows.length; cc = rw }
     if (i === inp.length) break
     const ch = inp[i]
@@ -2968,6 +3375,7 @@ function drawRight(x0) {
   const ix = x0 + 2
   // input area
   const lay = inputLayout(inner - 2)
+  const shellMode = input[0] === '!'
   const shownRows = Math.min(5, lay.rows.length)
   const firstRow = Math.max(0, Math.min(lay.cr - shownRows + 1, lay.rows.length - shownRows))
   const inputTop = H - 3 - shownRows
@@ -2994,10 +3402,11 @@ function drawRight(x0) {
   for (let y = inputTop; y < inputTop + shownRows; y++) for (let x = x0 + 1; x < x0 + w - 1; x++) cell(x, y, ' ', C.ghost, P.inputBg)
   for (let r = 0; r < shownRows; r++) {
     const y = inputTop + r
-    if (r === 0) put(ix, y, '❯', gen ? C.faint : C.rose, null, B)
+    // ! shell mode: the prompt turns Claude Code's bash-mode pink
+    if (r === 0) put(ix, y, '❯', shellMode ? CCT.bashBorder : gen ? C.faint : C.rose, null, B)
     putCells(ix + 2, y, lay.rows[firstRow + r] || [], ix + inner)
   }
-  if (!input.length) put(ix + 2, inputTop, gen ? 'esc to stop the reply…' : `whisper to ${shortModel(cfg.model) || 'a model'}…`, C.faint, null, IT, ix + inner)
+  if (!input.length) put(ix + 2, inputTop, gen ? 'type to queue the next message · esc stops the reply…' : `whisper to ${shortModel(cfg.model) || 'a model'}… (! runs a shell command · @ attaches a file)`, C.faint, null, IT, ix + inner)
   // cursor: a soft rose block that breathes
   const cy = inputTop + lay.cr - firstRow, cxp = ix + 2 + lay.cc
   if (cy >= inputTop && cy < inputTop + shownRows) {
@@ -3008,12 +3417,34 @@ function drawRight(x0) {
   // hint line: command suggestions while typing a slash command
   const hy = H - 2
   const typed = input.join('')
-  let hint
+  let hint, hfg = C.dim
+  const tok = atToken()
   if (typed.startsWith('/') && !typed.includes(' ')) {
     const m = allCommands().filter(([c]) => c.startsWith(typed.replace(/^\/\//, '/')))
     hint = m.length ? m.map(([c, d]) => `${c} ${d.split('  ')[0]}`).join('   ') : tabKind() === 'claude' ? 'not a lilith or claude code command · /help' : 'unknown command · /help'
-  } else hint = gen ? 'esc stop · ctrl+t thinking · pgup/pgdn scroll' : 'enter send · ctrl+o chats · ctrl+s settings · ctrl+y copy · /help · ctrl+c quit'
-  put(ix, hy, trunc(hint, inner), C.dim, null, 0, ix + inner)
+  } else if (tok) {
+    // @path: the files that match, tab completes
+    const { list } = pathMatches(tok.raw)
+    hint = list.length ? `tab ↹ ${list.slice(0, 12).map(x => x.name + (x.dir ? '/' : '')).join('  ')}${list.length > 12 ? `  +${list.length - 12}` : ''}` : 'no file or folder by that name here'
+    hfg = list.length ? C.lav : C.blood
+  } else if (shellMode) {
+    hint = `! shell mode · enter runs it in ${process.platform === 'win32' ? 'powershell' : 'your shell'} here · the output goes to the model with your next message`
+    hfg = CCT.bashBorder
+  } else {
+    const q = queueOf().length
+    hint = gen ? `${q ? `${q} queued · ↑ edits it · ` : 'enter queues a message · '}esc stop · ctrl+t thinking · pgup/pgdn scroll` : 'enter send · ! shell · @ file · ctrl+o chats · ctrl+s settings · ctrl+y copy · ctrl+z undo · /help'
+  }
+  let hx = ix
+  // claude tab: the permission mode, cycled with shift+tab
+  if (tabKind() === 'claude' && !(typed.startsWith('/') && !typed.includes(' ')) && !tok) {
+    const pm = permName(), glow = t < permFlash
+    const label = `⏵⏵ ${pm === 'bypass' ? 'bypass permissions' : pm === 'edits' ? 'accept edits' : pm === 'plan' ? 'plan mode' : 'ask first'}${glow ? ' (shift+tab to cycle)' : ''}`
+    // Claude Code's mode colours: bypass = error red, accept edits = purple, plan = teal, ask = permission blue
+    const pfg = pm === 'bypass' ? CCT.error : pm === 'edits' ? CCT.autoAccept : pm === 'plan' ? CCT.planMode : CCT.permission
+    hx = put(ix, hy, label, glow ? C.bg : pfg, glow ? pfg : null, B, ix + inner)
+    hx = put(hx, hy, ' · ', C.faint, null, 0, ix + inner)
+  }
+  put(hx, hy, trunc(hint, Math.max(1, inner - (hx - ix))), hfg, null, 0, ix + inner)
   if (find) {
     const fl = find.count == null ? ` ⌕ “${trunc(find.term, 16)}” … ` : find.count ? ` ⌕ “${trunc(find.term, 16)}” ${find.pos + 1}/${find.count} · f3 next · esc ` : ` ⌕ “${trunc(find.term, 16)}” not found · esc `
     const fx = x0 + w - 2 - strW(fl)
@@ -3025,6 +3456,8 @@ function drawRight(x0) {
   const height = bottom - top + 1
   const all = []
   for (const m of msgs) for (const l of messageLines(m, inner)) all.push(l)
+  // queued messages wait under the reply, dimmed, until it's done
+  for (const q of queueOf()) for (const l of wrapCells([...toCells('⏵ queued  ', C.gold, B), ...toCells(oneLine(q), C.dim, IT)], inner - 2).slice(0, 2)) all.push({ x: 2, cells: l })
   const maxScroll = Math.max(0, all.length - height)
   scroll = Math.min(scroll, maxScroll)
   const start = Math.max(0, all.length - height - scroll)
@@ -3111,8 +3544,8 @@ function drawTabs(x0, w, reserve) {
     const on = i === tabIdx, claude = tabs[i].kind === 'claude'
     const text = trunc(l, on ? cap + 6 : cap) + ' '
     if (x + strW(text) >= maxX - 3) return
-    const fg = on ? C.bg : claude ? C.gold : C.lav
-    const bg = on ? (claude ? C.gold : C.rose) : mix(C.bg, claude ? C.gold : C.lav, 0.12)
+    const fg = on ? C.bg : claude ? CCT.accent : C.lav
+    const bg = on ? (claude ? CCT.accent : C.rose) : mix(C.bg, claude ? CCT.accent : C.lav, 0.12)
     const end = put(x, 0, text, fg, bg, on ? B : 0, maxX)
     tabHits.push({ x0: x, x1: end, i })
     x = end + 1
@@ -3215,6 +3648,7 @@ function drawPop(ix, inner, inputTop) {
 
 // find in chat
 let find = null // { term, pos, count, step, jump }
+let permFlash = 0 // the permission mode glows for a moment after shift+tab
 function highlight(ix, top, inner, rows, term) {
   const hl = mix(C.bg, C.gold, 0.55)
   for (let y = top; y < top + rows; y++) {
@@ -3229,8 +3663,70 @@ function highlight(ix, top, inner, rows, term) {
     }
   }
 }
+// ---------------------------------------------------------------- startup intro (any key skips it; settings → Startup intro turns it off)
+const LOGO = [
+  '██╗     ██╗██╗     ██╗████████╗██╗  ██╗',
+  '██║     ██║██║     ██║╚══██╔══╝██║  ██║',
+  '██║     ██║██║     ██║   ██║   ███████║',
+  '██║     ██║██║     ██║   ██║   ██╔══██║',
+  '███████╗██║███████╗██║   ██║   ██║  ██║',
+  '╚══════╝╚═╝╚══════╝╚═╝   ╚═╝   ╚═╝  ╚═╝',
+].map(l => [...l])
+const INTRO_TAG = '† terminal witchcraft for your local models †'
+const INTRO_MS = 2700, INTRO_FADE = 450, GLITCH = '░▒▓†‡✝☾'
+// INTRO=ms with --snapshot renders the intro frame at that moment
+let intro = SNAPSHOT ? (process.env.INTRO ? { t0: Date.now() - +process.env.INTRO } : null) : cfg.intro ? { t0: Date.now() } : null
+const nz = (x, y, k = 0) => {
+  let h = (x * 374761393 + y * 668265263 + k * 1442695041) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+function drawIntro() {
+  const ms = Date.now() - intro.t0
+  if (ms >= INTRO_MS) { intro = null; fullRedraw = true; return false }
+  const fade = Math.max(0, (ms - (INTRO_MS - INTRO_FADE)) / INTRO_FADE)
+  const f = Math.floor(ms / 90)
+  const dk = c => mix(c, C.bg, fade)
+  const lw = LOGO[0].length, lh = LOGO.length
+  const ox = Math.floor((W - lw) / 2), oy = Math.max(1, Math.floor((H - lh) / 2) - 3)
+  // twinkling dust
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = nz(x, y)
+    if (n > 0.986) cell(x, y, n > 0.997 ? '✦' : '·', dk(mix(C.faint, C.lav, nz(x, y, f >> 2) * 0.55)), null)
+  }
+  // the logo decodes left to right out of glitch noise, then flashes in
+  for (let y = 0; y < lh; y++) {
+    const shift = ms < 1300 && nz(y, f, 3) > 0.88 ? (nz(y, f, 4) > 0.5 ? 1 : -1) : 0
+    for (let x = 0; x < lw; x++) {
+      const ch = LOGO[y][x]
+      if (ch === ' ') continue
+      const r = 150 + (x / lw) * 700 + nz(x, y, 7) * 350
+      const px = ox + x + shift, py = oy + y
+      if (ms < r - 260) continue
+      if (ms < r) { cell(px, py, GLITCH[Math.floor(nz(x, y, f) * GLITCH.length)], dk(nz(x, f, 5) > 0.8 ? C.blood : C.wine), null); continue }
+      const block = ch === '█'
+      let fg = block ? mix(C.rose, C.wine, (y / (lh - 2)) * 0.75) : mix(C.lav, C.faint, 0.45)
+      if (ms - r < 110) fg = C.bright
+      cell(px, py, ch, dk(fg), null, block ? 0 : DIM)
+    }
+  }
+  // blood drips off the bottom of the letters
+  for (let x = 0; x < lw; x++) {
+    if (LOGO[4][x] !== '█' || nz(x, 0, 9) < 0.7) continue
+    const len = Math.min(1 + Math.floor(nz(x, 1, 9) * 4), Math.floor((ms - 1100 - nz(x, 2, 9) * 500) / 130))
+    for (let i = 0; i < len; i++) cell(ox + x, oy + lh + i, i === len - 1 ? '•' : '┃', dk(i === len - 1 ? C.blood : mix(C.blood, C.wine, i / 4)), null)
+  }
+  // tagline types itself out, then the hint
+  const ty = oy + lh + 6
+  const shown = Math.max(0, Math.floor((ms - 1300) / 22))
+  if (shown) put(Math.floor((W - strW(INTRO_TAG)) / 2), ty, [...INTRO_TAG].slice(0, shown).join(''), dk(C.lav), null, IT)
+  if (ms > 1900) { const h = 'press any key'; put(Math.floor((W - h.length) / 2), Math.min(H - 2, ty + 3), h, dk(C.dim), null) }
+  return true
+}
+
 function render() {
   clearBuf()
+  if (intro && drawIntro()) { flush(); return }
   // left panel width: the biggest portrait that leaves room for the chat and the info block
   const infoNeeded = 27 // speech, name, sections and rows, swatches (the portrait gets the rest; extras only show when there's room)
   const maxLeft = Math.floor(W * 0.42)
@@ -3266,18 +3762,35 @@ function insert(text) {
     return
   }
   const chars = Array.from(text.replace(/\r\n?/g, '\n'))
+  snap(chars.length === 1 && chars[0] !== ' ' && chars[0] !== '\n' ? 'type' : '')
   input.splice(cur, 0, ...chars)
   cur += chars.length
 }
+// messages you send while a reply is still running wait in the tab's queue and go out, in order, when it's done
+const queueOf = () => (tabs[tabIdx] ? (tabs[tabIdx].queue ||= []) : (globalThis.soloQueue ||= []))
+function sendText(text) {
+  if (text.startsWith('?') && text.length > 1) { const q = text.slice(1).trim(); return send(q, { search: q }) }
+  return send(text)
+}
+// esc on a running reply: whatever was queued comes back into the input box instead of being sent
+function unqueue() {
+  const q = queueOf()
+  if (!q.length) return
+  snap('')
+  const draft = input.join('')
+  input = Array.from([...q, ...(draft ? [draft] : [])].join('\n')); cur = input.length
+  q.length = 0
+}
 function submit() {
   const text = input.join('').trim()
-  input = []; cur = 0; histIdx = -1
   if (!text) return
-  history.unshift(text)
+  input = []; cur = 0; histIdx = -1; undo = []
+  if (history[0] !== text) { history.unshift(text); if (history.length > HIST_MAX) history.length = HIST_MAX }
+  saveHist()
+  if (text.startsWith('!') && text.length > 1) { runShell(text.slice(1).trim()); return }
   if (text.startsWith('/')) { command(text); return }
-  if (gen) { note('still answering. esc stops it.'); input = Array.from(text); cur = input.length; return }
-  if (text.startsWith('?') && text.length > 1) { const q = text.slice(1).trim(); send(q, { search: q }); return }
-  send(text)
+  if (gen) { queueOf().push(text); return }
+  sendText(text)
 }
 function key(k, ch = '') {
   lastInput = Date.now()
@@ -3295,6 +3808,7 @@ function key(k, ch = '') {
   if (ui) { panelKey(k, ch); return }
   if (mood === 'sleepy') { setMood('surprised', 1); say(sass(HER.woke, pick(['huh? i\'m awake! ♡', '*yawns* hi~']))) }
   if (!gen && mood === 'calm') { glance = 'right'; glanceUntil = t + 14 }
+  const nlBefore = i => (i > 0 ? input.lastIndexOf('\n', i - 1) : -1) // the newline before position i, or -1
   const word = dir => {
     let i = cur
     if (dir < 0) { while (i > 0 && input[i - 1] === ' ') i--; while (i > 0 && input[i - 1] !== ' ') i-- }
@@ -3308,34 +3822,69 @@ function key(k, ch = '') {
       enterTimer = setTimeout(() => { enterTimer = null; submit() }, 12)
       return
     case 'newline': insert('\n'); return
-    case 'backspace': if (cur > 0) { input.splice(cur - 1, 1); cur-- } return
-    case 'delete': if (cur < input.length) input.splice(cur, 1); return
+    case 'backspace': if (cur > 0) { snap('del'); input.splice(cur - 1, 1); cur-- } return
+    case 'delete': if (cur < input.length) { snap('del'); input.splice(cur, 1) } return
+    case 'ctrl-k': { // delete to the end of the line
+      let e = cur
+      while (e < input.length && input[e] !== '\n') e++
+      if (e === cur && e < input.length) e++ // at a line end: join the next line
+      if (e > cur) { snap(''); input.splice(cur, e - cur) }
+      return
+    }
+    case 'undo': { const u = undo.pop(); if (u) { input = u.input; cur = Math.min(u.cur, input.length); undoKind = '' } return }
+    case 'shifttab': { // cycle claude's permission mode, like Claude Code
+      if (tabKind() !== 'claude') { note('shift+tab cycles the permission mode in the claude tab (alt+1).'); return }
+      const order = ['bypass', 'edits', 'plan', 'ask']
+      const next = order[(order.indexOf(permName()) + 1) % order.length]
+      cfg.claudePerm = PERM_MODES[next]; saveCfg()
+      permFlash = t + 25
+      return
+    }
     case 'left': cur = Math.max(0, cur - 1); return
     case 'right': cur = Math.min(input.length, cur + 1); return
     case 'wordleft': cur = word(-1); return
     case 'wordright': cur = word(1); return
     case 'home': cur = 0; return
     case 'end': cur = input.length; return
-    case 'ctrl-w': { const s = word(-1); input.splice(s, cur - s); cur = s; return }
-    case 'ctrl-u': input = []; cur = 0; return
-    case 'up':
-      if (history.length && !input.includes('\n')) { histIdx = Math.min(history.length - 1, histIdx + 1); input = Array.from(history[histIdx]); cur = input.length }
+    case 'ctrl-w': { const s = word(-1); if (s < cur) { snap(''); input.splice(s, cur - s); cur = s } return }
+    case 'ctrl-u': if (input.length) { snap(''); input = []; cur = 0 } return
+    case 'up': {
+      // a queued message comes back to edit first (like Claude Code), then your history
+      const q = queueOf()
+      if (!input.length && histIdx < 0 && q.length) { input = Array.from(q.pop()); cur = input.length; return }
+      // in a multi-line draft, up/down move between its lines; at the top line it's history
+      const lineStart = nlBefore(cur)
+      if (input.includes('\n') && lineStart >= 0) { const col = cur - lineStart - 1, prev = nlBefore(lineStart); cur = Math.min(prev + 1 + col, lineStart); return }
+      // (a multi-line entry you're browsing doesn't stop you going further back)
+      if (history.length && (histIdx >= 0 || !input.includes('\n'))) { snap('hist'); histIdx = Math.min(history.length - 1, histIdx + 1); input = Array.from(history[histIdx]); cur = input.length }
       return
-    case 'down':
-      if (histIdx >= 0 && !input.includes('\n')) { histIdx--; input = histIdx >= 0 ? Array.from(history[histIdx]) : []; cur = input.length }
+    }
+    case 'down': {
+      const next = input.indexOf('\n', cur)
+      if (input.includes('\n') && next >= 0) { const ls = nlBefore(cur), col = cur - ls - 1, end = input.indexOf('\n', next + 1); cur = Math.min(next + 1 + col, end < 0 ? input.length : end); return }
+      if (histIdx >= 0) { histIdx--; input = histIdx >= 0 ? Array.from(history[histIdx]) : []; cur = input.length }
       return
+    }
     case 'pgup': scroll += Math.max(3, H - 12); return
     case 'pgdn': scroll = Math.max(0, scroll - Math.max(3, H - 12)); return
     case 'scrollup': scroll += 3; return
     case 'scrolldown': scroll = Math.max(0, scroll - 3); return
-    case 'esc': if (gen) gen.ctrl.abort(); else if (input.length) { input = []; cur = 0 } else if (find) find = null; return
+    case 'esc': {
+      const sh = msgs.findLast(m => m.shell?.running)
+      if (gen) { gen.ctrl.abort(); unqueue() }
+      else if (sh) sh.shell.kill?.()
+      else if (input.length) { snap(''); input = []; cur = 0 }
+      else if (find) find = null
+      return
+    }
     case 'findnext': if (find) { find.step = 1; find.jump = true } return
     case 'findprev': if (find) { find.step = -1; find.jump = true } return
     case 'chattop': scroll = 1e9; return
     case 'chatbottom': scroll = 0; return
     case 'ctrl-c':
-      if (gen) gen.ctrl.abort()
-      else if (input.length) { input = []; cur = 0 }
+      if (gen) { gen.ctrl.abort(); unqueue() }
+      else if (msgs.some(m => m.shell?.running)) msgs.findLast(m => m.shell?.running).shell.kill?.()
+      else if (input.length) { snap(''); input = []; cur = 0 }
       else quit()
       return
     case 'ctrl-d': if (!input.length && !gen) quit(); return
@@ -3349,7 +3898,7 @@ function key(k, ch = '') {
   }
 }
 const CSI = {
-  A: 'up', B: 'down', C: 'right', D: 'left', H: 'home', F: 'end',
+  A: 'up', B: 'down', C: 'right', D: 'left', H: 'home', F: 'end', Z: 'shifttab',
   '1;5D': 'wordleft', '1;5C': 'wordright', '1;3D': 'wordleft', '1;3C': 'wordright',
   R: 'findnext', '1;2R': 'findprev', '13~': 'findnext', '13;2~': 'findprev', '1;5H': 'chattop', '1;5F': 'chatbottom',
   '1;5A': 'scrollup', '1;5B': 'scrolldown', '1;2A': 'scrollup', '1;2B': 'scrolldown',
@@ -3358,6 +3907,8 @@ const CSI = {
 }
 let pasteBuf = null
 function onData(buf) {
+  // a key during the intro just skips it (ctrl+c still goes through)
+  if (intro) { intro = null; fullRedraw = true; if (!buf.includes(3)) { render(); return } }
   let s = buf.toString('utf8')
   if (enterTimer && s.length) { clearTimeout(enterTimer); enterTimer = null; insert('\n') } // the "enter" was part of a paste
   if (pasteBuf !== null) {
@@ -3417,7 +3968,7 @@ function onData(buf) {
     if (c === '\n') { key('newline'); i++; continue }
     if (c === '\x7f' || c === '\b') { key('backspace'); i++; continue }
     if (c === '\t') { if (!ui) completeCommand(); i++; continue }
-    const ctrl = { 3: 'ctrl-c', 4: 'ctrl-d', 1: 'home', 5: 'end', 23: 'ctrl-w', 21: 'ctrl-u', 20: 'ctrl-t', 7: 'ctrl-g', 16: 'ctrl-p', 12: 'ctrl-l', 18: 'ctrl-r', 2: 'left', 6: 'right', 14: 'down', 15: 'ctrl-o', 19: 'ctrl-s', 25: 'ctrl-y' }[code]
+    const ctrl = { 3: 'ctrl-c', 4: 'ctrl-d', 1: 'home', 5: 'end', 23: 'ctrl-w', 21: 'ctrl-u', 20: 'ctrl-t', 7: 'ctrl-g', 16: 'ctrl-p', 12: 'ctrl-l', 18: 'ctrl-r', 2: 'left', 6: 'right', 14: 'down', 15: 'ctrl-o', 19: 'ctrl-s', 25: 'ctrl-y', 11: 'ctrl-k', 26: 'undo', 31: 'undo' }[code]
     if (ctrl) { key(ctrl); i++; continue }
     if (code < 32) { i++; continue }
     const cp = rest.codePointAt(0)
@@ -3428,7 +3979,51 @@ function onData(buf) {
     i += ch.length
   }
 }
+// @path completion, like Claude Code: tab finishes the file or folder name after an @ (relative to where lilith runs)
+function atToken() {
+  const before = input.slice(0, cur).join('')
+  const m = /(?:^|\s)@(?:"([^"]*)|([^\s"]*))$/.exec(before)
+  if (!m) return null
+  const quoted = m[1] != null, raw = quoted ? m[1] : m[2]
+  return { quoted, raw, start: cur - Array.from(raw).length - (quoted ? 1 : 0) } // start: just after the @
+}
+let pathMemo = { key: null, list: [] }
+function pathMatches(raw) {
+  const cut = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\')) + 1
+  const dirPart = raw.slice(0, cut), base = raw.slice(cut)
+  if (pathMemo.key !== raw) {
+    let dir = dirPart || '.'
+    if (dir.startsWith('~')) dir = os.homedir() + dir.slice(1)
+    const full = /^[A-Za-z]:[\\/]|^[\\/]/.test(dir) ? dir : join(process.cwd(), dir)
+    let list = []
+    try {
+      const low = base.toLowerCase()
+      list = readdirSync(full, { withFileTypes: true })
+        .filter(d => d.name.toLowerCase().startsWith(low) && (base.startsWith('.') || !d.name.startsWith('.')) && d.name !== 'node_modules')
+        .map(d => ({ name: d.name, dir: d.isDirectory() }))
+        .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name))
+    } catch {}
+    pathMemo = { key: raw, list }
+  }
+  return { dirPart, base, list: pathMemo.list }
+}
+function completePath(tok) {
+  const { dirPart, base, list } = pathMatches(tok.raw)
+  if (!list.length) return
+  const one = list.length === 1 ? list[0] : null
+  // several: finish as far as they all agree (ignoring case, like Windows does)
+  const pre = list.map(x => x.name).reduce((a, b) => { let k = 0; while (k < a.length && k < b.length && a[k].toLowerCase() === b[k].toLowerCase()) k++; return a.slice(0, k) })
+  if (!one && pre.length <= base.length) return // nothing to add: the hint line lists the choices
+  const text = dirPart + (one ? one.name : pre) + (one?.dir ? '/' : '')
+  const quote = tok.quoted || /\s/.test(text) // a name with spaces needs @"…"
+  const rep = Array.from((quote ? '"' : '') + text + (one && !one.dir ? (quote ? '" ' : ' ') : ''))
+  snap('')
+  input.splice(tok.start, cur - tok.start, ...rep)
+  cur = tok.start + rep.length
+}
 function completeCommand() {
+  const tok = atToken()
+  if (tok) { completePath(tok); return }
   const typed = input.join('')
   if (!typed.startsWith('/') || typed.includes(' ')) return
   const m = allCommands().filter(([c]) => c.startsWith(typed.replace(/^\/\//, '/')))
@@ -3457,6 +4052,8 @@ function quit() {
   quitting = true
   if (gen) gen.ctrl.abort()
   for (const tb of tabs) tb.gen?.ctrl.abort()
+  for (const m of msgs) m.shell?.kill?.()
+  saveTabs() // with the half-typed messages
   saveCfg()
   restore()
   process.stdout.write((byeLine || 'bye~ ♡') + '\n')
@@ -3498,8 +4095,12 @@ if (SNAPSHOT) {
     if (process.env.BACK) switchTab(0)
   } else for (const pr of [prompt, process.env.PROMPT2].filter(x => x && !x.startsWith('-'))) { // PROMPT2: a second message after the first
     if (pr.startsWith('/')) await command(pr)
+    else if (pr.startsWith('!')) await runShell(pr.slice(1).trim())
     else await (pr.startsWith('?') ? send(pr.slice(1), { search: pr.slice(1) }) : send(pr))
   }
+  // INPUT=text: what's typed in the input box (cursor at the end); KEYS=a,b: keys pressed after that (tab, shifttab, undo…)
+  if (process.env.INPUT) { input = Array.from(process.env.INPUT); cur = input.length }
+  for (const k of (process.env.KEYS || '').split(',').filter(Boolean)) k === 'tab' ? completeCommand() : key(k)
   shown = speech.length
   const out = snapshot()
   process.stderr.write(out + '\n')
@@ -3528,8 +4129,20 @@ setInterval(() => { if (engine !== 'searxng') detectEngine() }, 30000) // picks 
 setInterval(sampleCpu, 1500)
 setInterval(sampleGpu, 2500)
 setInterval(() => { if (info.offline) refreshOllama(); else refreshPs() }, 4000)
+// half-typed messages are saved with the tabs a few seconds after they change, so they survive closing the window
+let draftsSaved = null
+function saveDrafts() {
+  if (SNAPSHOT || !tabs.length) return
+  const d = JSON.stringify(tabs.map((tb, i) => (i === tabIdx ? input : tb.input).join('')))
+  if (draftsSaved !== null && d !== draftsSaved) saveTabs()
+  draftsSaved = d
+}
+let queueBusy = false
 setInterval(() => {
   t++
+  // the next queued message goes out once the reply before it is done
+  if (!gen && !ui && !queueBusy && queueOf().length) { queueBusy = true; Promise.resolve(sendText(queueOf().shift())).finally(() => { queueBusy = false }) }
+  if (t % 30 === 0) saveDrafts()
   tickMascot()
   if (shown < speech.length) shown++
   render()

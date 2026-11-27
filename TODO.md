@@ -14,6 +14,15 @@ Made 2026-11-25. Most important first.
 - [x] A tab whose model was removed from Ollama falls back to one that exists
 - [x] Claude tab: live status line and thinking timer by default, syntax-coloured code, red/green edit diffs, aligned tables
 - [x] Claude tab: every Claude Code slash command works (`//name` forces Claude Code's version)
+- [x] Colour swatches after `#hex`, `0xhex`, `rgb()`, `hsl()` in messages, code, diffs and the input box
+- [x] Claude Code-style input: `!` shell mode, queued messages, `@path` tab completion, Shift+Tab permission modes, Ctrl+K, Ctrl+Z undo, history and drafts kept across restarts
+
+## Desktop app (added 2026-11-27)
+
+- [ ] **Try ✂ snip for real.** The snipping overlay and clipboard pickup can't be tested headless. The PowerShell parses; everything else is tested.
+- [ ] **Quizzes on slow models:** with thinking on, a 5-question quiz on the 27B IQ2 Qwen takes 2+ minutes. qwen3.5:9b is much faster.
+- [ ] **One copy of the web code:** `desktop/web.mjs` is a copy of app.mjs's internet tools (plus image search). Point app.mjs at it.
+- [ ] **Mermaid diagrams** (```` ```mermaid ```` blocks) aren't drawn yet.
 
 ## Fix
 
@@ -27,7 +36,6 @@ Made 2026-11-25. Most important first.
 - [ ] **Usage across all chats:** a daily or weekly total in `/usage`, not just per chat.
 - [ ] **Refresh limits without a message:** `/usage refresh` makes a tiny Haiku call for fresh numbers.
 - [ ] **A tab menu:** right-click a tab to rename it, change its model, or duplicate it.
-- [ ] **Remember half-typed messages across restarts.**
 - [ ] **Line numbers in edit diffs,** read from the tool result like Claude Code shows them.
 - [ ] **Document the test hooks** in the README: `TABS`, `TAB`, `BG`, `BACK`, `PROMPT2`, `FG`.
 

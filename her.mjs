@@ -12,6 +12,20 @@ export const HW = DATA.w, HH = DATA.h
 const BASE = DATA.rows.join('')
 const PAL = DATA.palette.map(h => parseInt(h.slice(1), 16))
 const [NAVY, PINK, PALE, SKY, INDIGO, VIOLET] = [0, 1, 2, 3, 4, 5]
+// themes: the same six slots in other colours, plus the animated bits (rays, eyes, tears, blush).
+// lavender (the claude tab) was sampled cell by cell from a screenshot of her recoloured in purples.
+const THEMES = {
+  '': {
+    pal: PAL, rayDark: 0x1a0b6e, glint: 0xff4fc0, blush: 0xff5fae,
+    ray: { calm: [0x9a005e, 0xff4fc0], worried: [0x8a0018, 0xff2a3c], sleepy: [0x3a1470, 0x6a2aa0] },
+    eye: [0xe0058f, 0xffb3e6], eyeMad: [0xd0002a, 0xff4040],
+  },
+  lavender: {
+    pal: [0x111122, 0xaa88ff, 0xeeddee, 0xbb99ff, 0x221155, 0x553399], rayDark: 0x221155, glint: 0xbb88ff, blush: 0xcc88ee,
+    ray: { calm: [0x553399, 0xbb88ff], worried: [0x8a0018, 0xff2a3c], sleepy: [0x221155, 0x553399] },
+    eye: [0x6644aa, 0xddccff], eyeMad: [0xd0002a, 0xff4040],
+  },
+}
 
 const mix = (a, b, k) => {
   k = Math.max(0, Math.min(1, k))
@@ -94,6 +108,8 @@ export function tickHer(t, mood) {
 // face = { eyes: open|half|closed|squint, mouth: rest|closed|open|wide, mood }
 export function herFrame(t, face) {
   const { eyes, mouth, mood } = face
+  const TH = THEMES[face.theme] || THEMES['']
+  const PAL = TH.pal // shadows the default palette for this frame
   const px = Array.from(BASE, c => +c)
   const at = (x, y) => y * HW + x
 
@@ -119,11 +135,10 @@ export function herFrame(t, face) {
   }
 
   // colours
-  const pinkLo = mood === 'worried' ? 0x8a0018 : mood === 'sleepy' ? 0x3a1470 : 0x9a005e
-  const pinkHi = mood === 'worried' ? 0xff2a3c : mood === 'sleepy' ? 0x6a2aa0 : 0xff4fc0
+  const [pinkLo, pinkHi] = TH.ray[mood === 'worried' || mood === 'sleepy' ? mood : 'calm']
   const speed = mood === 'happy' || mood === 'patted' ? 0.9 : mood === 'worried' ? 1.2 : mood === 'sleepy' ? 0.12 : 0.35
   const eyeGlow = (Math.sin(t / (mood === 'worried' ? 2 : 5)) + 1) / 2
-  const eyeColor = mood === 'worried' ? mix(0xd0002a, 0xff4040, eyeGlow) : mix(0xe0058f, 0xffb3e6, eyeGlow * 0.7)
+  const eyeColor = mood === 'worried' ? mix(...TH.eyeMad, eyeGlow) : mix(...TH.eye, eyeGlow * 0.7)
   const sheenY = (t * 0.9) % (HH + 40) - 20 // a light band sliding down her hair
   const out = new Array(HW * HH)
   for (let y = 0; y < HH; y++)
@@ -134,7 +149,7 @@ export function herFrame(t, face) {
         const r = Math.hypot(x - HEAD.x, (y - HEAD.y) * 0.9)
         const wave = (Math.sin(t * speed - r * 0.32) + 1) / 2
         if (p === PINK) c = mix(pinkLo, pinkHi, 0.35 + wave * 0.65)
-        else c = mix(PAL[NAVY], 0x1a0b6e, wave * 0.5)
+        else c = mix(PAL[NAVY], TH.rayDark, wave * 0.5)
         if (mood === 'sleepy' && p === PINK) c = mix(c, PAL[NAVY], 0.4)
       } else if (p === PINK && EYES.some(b => inBox(b, x, y))) c = eyeColor
       else if ((p === SKY || p === PALE) && !onFace(x, y)) {
@@ -149,7 +164,7 @@ export function herFrame(t, face) {
     for (const ch of CHEEKS)
       for (let dy = 0; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const i = at(ch.x + dx, ch.y + dy)
-        if (px[i] === PALE) out[i] = mix(out[i], 0xff5fae, 0.5 - Math.abs(dx) * 0.15)
+        if (px[i] === PALE) out[i] = mix(out[i], TH.blush, 0.5 - Math.abs(dx) * 0.15)
       }
 
   // tears: a dark drop with a pink glint, leaving a wet trail
@@ -159,7 +174,7 @@ export function herFrame(t, face) {
       const yy = y - k
       if (yy < 0 || yy >= HH) continue
       const i = at(d.x, yy)
-      out[i] = k === 0 ? mix(PAL[NAVY], 0xff4fc0, 0.35) : mix(out[i], PAL[NAVY], 0.6 - k * 0.2)
+      out[i] = k === 0 ? mix(PAL[NAVY], TH.glint, 0.35) : mix(out[i], PAL[NAVY], 0.6 - k * 0.2)
     }
   }
 

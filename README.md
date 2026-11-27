@@ -35,9 +35,10 @@ A terminal chat app for your local Ollama models. Your Claude Code mascot lives 
 10. [Your models](#your-models)
 11. [The mascot](#the-mascot)
 12. [Settings file](#settings-file)
-13. [Files in this folder](#files-in-this-folder)
-14. [Troubleshooting](#troubleshooting)
-15. [Privacy](#privacy)
+13. [Desktop app](#desktop-app)
+14. [Files in this folder](#files-in-this-folder)
+15. [Troubleshooting](#troubleshooting)
+16. [Privacy](#privacy)
 
 ---
 
@@ -108,7 +109,12 @@ Type a message and press **Enter**. The reply streams in as the model writes it.
 - **New lines:** Alt+Enter or Ctrl+J. Pasted multi-line text keeps its line breaks and isn't sent line by line.
 - **Stop a reply:** Esc (or Ctrl+C). The partial reply stays, marked `◼ stopped`.
 - **Formatting:** replies show headings, bullet lists, **bold**, `inline code` and fenced code blocks on a darker background.
-- **Earlier messages:** Up and Down bring back things you've sent before.
+- **Earlier messages:** Up and Down bring back things you've sent before, even from earlier sessions (the last 500 are kept in `history.json`). In a multi-line message they move between its lines.
+- **Queue while it answers:** type and press Enter while a reply is still running. The message waits under the reply (`⏵ queued`) and goes out when it's done. Up takes the last queued one back to edit. Esc stops the reply and puts everything queued back in the input box.
+- **`!` runs a shell command:** `!git status` runs in PowerShell (your `$SHELL` elsewhere) in lilith's folder, shows the output in the chat, and sends it to the model along with your next message, like Claude Code's bash mode. Esc stops a running command; it times out after 2 minutes.
+- **`@` completes paths:** type `@` and the start of a file or folder name. The hint line lists what matches, Tab completes it, and names with spaces become `@"…"`.
+- **Colour swatches:** `#e8336f`, `#f39`, `#ff339980`, `0xe8336f`, `rgb(…)`, `rgba(…)`, `hsl(…)` get a block of that colour drawn after them in messages, code, diffs, shell output and the input box, as you type. 3- and 4-digit hex needs a letter in it, so `#123` stays plain.
+- **Half-typed messages survive restarts:** each tab's draft is saved a few seconds after you stop typing.
 - **Fresh start:** `/new` clears the conversation; the model keeps nothing between chats.
 
 The whole conversation is sent to the model with every message, so long chats get slower and eventually fill the context window. Start a `/new` chat when you change topics.
@@ -140,6 +146,13 @@ Type these in the input box. Tab completes a command name.
 | `/attach <file>` | Puts a file into your next message. |
 | `/find <text>` | Finds text in this chat. Matches glow gold and it jumps to the newest; F3 goes to older ones, Shift+F3 back, Esc clears. |
 | `/continue`, `/shorter`, `/simpler`, `/explain [what]`, `/translate <language>`, `/tldr`, `/summarize` | Quick follow-ups on the last reply (or the whole chat for `/summarize`). |
+| `/study <topic>` | Study mode: the model acts as a tutor (one idea at a time, hints before answers, a check question at the end). It applies in every tab, shows as `study` in the left panel, and stays on until `/study off`. |
+| `/teach [topic]` | A lesson from zero, one step at a time, waiting for your answer after each step. |
+| `/quiz [topic]` | Asks 5 questions one by one, grades each answer, then gives a score and what to review. |
+| `/flashcards [topic]` | 10 cards as `Q: … \| A: …` lines (`/copy` to take them to Anki or wherever). |
+| `/notes [topic]` | Study notes from this chat; `/save` keeps them as markdown. |
+
+The study commands use the topic you give them. With no topic they work from the chat so far, then fall back to the `/study` topic. With `/web always`, they search only the topic, not the instructions.
 | `/search <question>` | Searches the web first, then answers. Same as starting a message with `?`. |
 | `/web on` / `always` / `off` | Internet tools: model decides / search every message / off. With no argument it toggles. |
 | `/ctx <tokens>` | Sets the context window, e.g. `/ctx 8192` or `/ctx 32k`. |
@@ -212,9 +225,12 @@ The tabs sit in the top border of the chat box. **Tab 1 is always Claude** (gold
 | Home / End (or Ctrl+A / Ctrl+E) | Start / end of the input |
 | Backspace / Delete | Delete a character |
 | Ctrl+W, Alt+Backspace | Delete the previous word |
+| Ctrl+K | Delete to the end of the line |
 | Ctrl+U | Clear the input |
-| ↑ ↓ | Previous / next sent message |
-| Tab | Complete a `/command` |
+| Ctrl+Z, Ctrl+_ | Undo in the input (a burst of typing is one step) |
+| ↑ ↓ | Previous / next sent message (or a queued one); lines of a multi-line message |
+| Tab | Complete a `/command` or an `@path` |
+| Shift+Tab | Claude tab: cycle the permission mode (bypass → accept edits → plan → ask), shown on the hint line |
 
 ### Scrolling and display
 
@@ -487,6 +503,38 @@ Settings are saved to `config.json` as you change them. You can also edit it whi
 
 ---
 
+## Desktop app
+
+The same lilith in her own window, built for studying. Double-click **`LilithApp.exe`** (or run `node desktop\server.mjs --open`). It starts a small local server on `http://127.0.0.1:7477` and opens it as an app window (Edge's app mode, with its own profile and taskbar entry). It quits by itself about 20 seconds after you close the last window. It uses the same models as the terminal: Ollama, llama.cpp (`llama.json`) and Claude through your Claude Code login. There are no npm packages; the rendering libraries live in `desktop\public\vendor`.
+
+**Images in, snips out.** Paste a screenshot (Ctrl+V), drop files on the window, attach with ⊕, or press ✂ (**Ctrl+Shift+S**) to snip part of your screen with Windows' snipping overlay. Each image gets a label (`img1`, `img2`…). While explaining, the model can point back at your images, and the app draws what it writes:
+
+| The model writes | You see |
+|---|---|
+| `[[snip img1 120,340,560,610 \| caption]]` | That part of the image, cut out (box on a 0–1000 scale) |
+| `[[mark img1 120,340,560,610 \| caption]]` | The whole image with that part circled |
+| `[[pic labelled diagram of a plant cell \| caption]]` | The top web image for those words, with ‹ › to try others |
+
+Local models also get an `image_search` tool. Math in `$…$` and `$$…$$` is typeset (KaTeX), and code is highlighted. Use a model with the **eyes** badge (gemma4, qwen3.5) or Claude. Claude places its boxes most precisely; small local models land roughly in the right area, and the app pads every snip to make up for it. For PDFs, the text goes along, and **▦ pages** sends the pages you choose as pictures, so the model can see diagrams and snip them. Scanned PDFs do that automatically.
+
+**Study tools** (✎, or **Ctrl+B**):
+
+- **tutor.** Set a topic and a style: tutor, socratic, eli5, exam cram, or feynman (you explain it and she tears it apart). Quick moves: teach from zero, practice problems, summary, cheat sheet, common mistakes, explain with pictures.
+- **cards.** Flashcard decks from the chat, a topic, a note or any answer, reviewed with spaced repetition (again / hard / good / easy; space flips, 1–4 grades). Select text in an answer, then **+ flashcard**.
+- **quiz.** Multiple choice from the chat or a topic, with an explanation for each answer. **go over my mistakes** sends the ones you missed back to the chat.
+- **notes.** Study notes from the chat, or **save as note** under any answer. Export as `.md`.
+- **map.** A mind map of the chat or a topic (**Ctrl+Shift+M**), opened full-window: drag to move, scroll to zoom, ± folds a branch, click a node for its note, then **explain** or **quiz me** on it. Export as PNG or SVG.
+- **Pomodoro** in the top bar (click: start or pause, right-click: reset; set the lengths in ⚙).
+- **Select text in any answer** for *simpler*, *example*, *go deeper* and *quiz me*.
+
+**✓ done** (**Ctrl+Shift+E**) wraps up a study session: minutes studied, questions, snips and quiz score, then a **study pack PDF** saved to Downloads. Pick what goes in: a recap written by the model (what you covered, what you nailed, what to review, next steps), the mind map, notes, a glossary of key terms, printable cut-out flashcards, quiz results with your mistakes, and the whole conversation with its snips and pictures. Missing pieces (mind map, notes) are made on the spot. Headless Edge prints it.
+
+Also: **read aloud** under each answer, a 🎙 mic to talk instead of typing (Edge's speech recognition), **focus mode** (**Ctrl+.**) to hide the side panels, a daily **streak** with today's counts under her, and **Ctrl+/** for every shortcut. When a model makes up an image link that doesn't load, the app swaps in a picture search for its description.
+
+Its chats, images, decks, notes and settings live in `desktop\data\` (not in git), separate from the terminal app's `chats\`. Claude runs there with read-only tools plus web search, so it can open your images but can't change your files.
+
+---
+
 ## Files in this folder
 
 | File | What it is |
@@ -502,6 +550,8 @@ Settings are saved to `config.json` as you change them. You can also edit it whi
 | `app.backup.mjs` | The app before the chat restyle, in case you want it back |
 | `searxng\settings.yml` | Settings for your local SearXNG search engine |
 | `package.json` | Marks the folder as an ES module project |
+| `desktop\` | The desktop app (see [Desktop app](#desktop-app)) |
+| `LilithApp.exe` | Opens the desktop app with no console window (built from `launcher\LilithApp.cs`) |
 | `README.md` | This file |
 
 ### Testing without a terminal
