@@ -16,3 +16,11 @@ Lilith.exe
 LilithApp.exe
 # the desktop app's chats, images, decks, notes and window profile
 desktop/data/
+
+# the packaged standalone app (node desktop/electron/build.mjs)
+dist/
+
+# not part of Lilith: a separate project, the graphify cache, Python bytecode
+daiku-v3/
+graphify-out/
+__pycache__/

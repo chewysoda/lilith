@@ -1,8 +1,16 @@
 // web.mjs: internet search and page reading for the desktop app (lifted from app.mjs's internet tools).
 // Search: SearXNG (local) > Brave API > Ollama web search > Bing. Pages are cleaned of junk and only the
 // passages relevant to the question are kept (BM25 over chunks).
-const cfg = { searxng: '', ctx: 32768 }
+// cfg.web: the user's search settings (see WEB_DEFAULTS). cfg.embed(texts, 'query'|'doc') gives vectors from a local
+// embedding model, or null when there isn't one. cfg.library is the saved-sources library (library.mjs), if any.
+const cfg = { searxng: '', ctx: 32768, web: {}, embed: null, library: null }
 export function configure(o) { Object.assign(cfg, o) }
+export const WEB_DEFAULTS = { depth: 'normal', fresh: '', siteMode: 'prefer', blocked: [], library: true, embed: 'auto' }
+const W = () => ({ ...WEB_DEFAULTS, ...cfg.web })
+// how hard one web_search works: pages read, spare candidates in case some fail, share of the context window for passages
+const DEPTH = { quick: { read: 2, extra: 2, share: 0.15 }, normal: { read: 4, extra: 3, share: 0.25 }, deep: { read: 7, extra: 4, share: 0.35 } }
+const depth = () => DEPTH[W().depth] || DEPTH.normal
+const mySites = () => cfg.library?.sites() || []
 const note = () => {}
 const SNAPSHOT = false
 const kfmt = n => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n))
@@ -20,12 +28,12 @@ const UA = {
 }
 const WEB_KEY = process.env.OLLAMA_API_KEY // Ollama's web search API
 const BRAVE_KEY = process.env.BRAVE_API_KEY // Brave Search API (free tier)
-const AUTO_READ = 4 // top results read automatically after each search
 // how much page text the model gets, scaled to its context window (about 4 characters a token).
-// one search's passages take about a quarter of the window, so a few searches and the answer still fit.
+// one search's passages take a share of the window (by depth), so a few searches and the answer still fit.
 const ctxTokens = () => cfg.ctx || 4096
-const EXCERPT_CHARS = () => Math.max(1600, Math.min(9000, Math.round(ctxTokens() * 4 * 0.25 / AUTO_READ))) // per page, after a search
+const SEARCH_CHARS = () => Math.max(5000, Math.min(40000, Math.round(ctxTokens() * 4 * depth().share))) // all pages of one search, pooled
 const PAGE_CHARS = () => Math.max(6000, Math.min(20000, Math.round(ctxTokens() * 4 * 0.3))) // one page read with fetch_url
+export const LIBRARY_CHARS = () => Math.max(2500, Math.min(12000, Math.round(ctxTokens() * 4 * 0.12))) // saved sources, per question
 function webPrompt() {
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
   return `Today is ${today}. You have internet access through two tools: web_search finds pages (and already includes the relevant passages from the top results) and fetch_url reads a page. ` +
@@ -38,7 +46,18 @@ function webPrompt() {
     '- When sources disagree, work out why (different dates, units, regions, retail vs wholesale, before or after tax, rumours vs official) and say which figure you would trust and why. Prefer official and primary sources and the most recent dates.\n' +
     '- Say how current the information is (the date on the source) when it matters.\n' +
     '- If the passages do not actually answer the question, do not guess: search again with different, more specific words, or read the most promising result with fetch_url.\n' +
-    '- Keep it tight: no filler, no repeating the question, no generic advice to check elsewhere unless the sources really conflict.'
+    '- Keep it tight: no filler, no repeating the question, no generic advice to check elsewhere unless the sources really conflict.' +
+    sitesNote()
+}
+// what the model should know about the user's own sources (also used for Claude, which searches with its own tools)
+function sitesNote(own = true) {
+  const w = W(), sites = mySites(), lib = cfg.library?.size() || 0
+  let s = ''
+  if (sites.length && w.siteMode === 'only') s += `\n\nThe user wants answers from these sites only: ${sites.join(', ')}. ${own ? 'web_search already searches just those.' : 'Search them with site: filters and use only pages from them.'}`
+  else if (sites.length && w.siteMode === 'prefer') s += `\n\nThe user trusts these sites most: ${sites.join(', ')}. Prefer them when they cover the question${own ? '' : ' (a site: filter finds them)'}.`
+  if (w.blocked.length) s += `\nNever use or cite these sites: ${w.blocked.join(', ')}.`
+  if (lib && own) s += `\n\nThe user keeps a library of ${lib} saved page${lib === 1 ? '' : 's'}. search_sources searches it: try it first for questions those pages may cover, and cite their URLs.`
+  return s
 }
 
 // ---- html to clean text
@@ -88,18 +107,31 @@ function htmlToText(html) {
     .replace(/<[^>]+>/g, '')
   const lines = decode(body).replace(/[ \t\f\v ]+/g, ' ').split('\n').map(l => l.trim())
     // leftover furniture lines: "Advertisement", "Share", "Accept cookies"…
-    .filter(l => l && !/^(advertisement|sponsored|ad|share|tweet|print|email|menu|close|skip to (main )?content|read more|loading…?|subscribe|sign in|log in|accept( all)?( cookies)?)$/i.test(l))
+    .filter(l => l && !/^(##)?[\s•|·–-]*$/.test(l) &&!/^(advertisement|sponsored|ad|share|tweet|print|email|menu|close|skip to (main )?content|read more|loading…?|subscribe|sign in|log in|accept( all)?( cookies)?)$/i.test(l))
   const text = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
   return { title, text }
 }
 
-// ---- RAG: split a page into passages and keep the ones that match the question
+// ---- RAG: split pages into passages, rank them against the question, keep the best that fit
 const STOP = new Set('a an and are as at be by for from has have how i in is it its of on or that the this to was what when where which who why will with you your me my do does did can could should would about into than then them they there these those our we us not no yes if but so just also any all some more most very get got make one two'.split(' '))
-const terms = s => (s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.'-]*/gu) || []).map(w => w.replace(/[.'-]+$/, '')).filter(w => w.length > 1 && !STOP.has(w))
+// a light stemmer, so "prices"/"price" and "running"/"run" match. Both sides go through it, so it only has to be consistent.
+function stem(w) {
+  if (w.length <= 4 || /\d/.test(w)) return w
+  if (w.endsWith('ies')) return w.slice(0, -3) + 'y'
+  for (const suf of ['ingly', 'edly', 'ing', 'ed', 'ly', 'es', 's']) {
+    if (w.endsWith(suf) && w.length - suf.length >= 3 && !(suf === 's' && /(ss|us|is)$/.test(w))) {
+      const r = w.slice(0, -suf.length)
+      return /(.)\1$/.test(r) && !/(ll|ss|ff|zz)$/.test(r) ? r.slice(0, -1) : r // running -> runn -> run
+    }
+  }
+  return w
+}
+const words = s => (String(s).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.'+#-]*/gu) || []).map(w => w.replace(/[.'-]+$/, ''))
+const terms = s => words(s).filter(w => w.length > 1 && !STOP.has(w)).map(stem)
 function chunk(text, size = 600) {
   const out = []
   let cur = ''
-  for (let para of text.split(/\n+/)) {
+  for (let para of String(text).split(/\n+/)) {
     while (para.length > size * 1.5) { // a wall of text: cut at a sentence end
       const cut = para.slice(0, size).lastIndexOf('. ')
       const at = cut > size / 3 ? cut + 1 : size
@@ -107,48 +139,115 @@ function chunk(text, size = 600) {
       out.push(para.slice(0, at).trim())
       para = para.slice(at).trim()
     }
-    if (cur && cur.length + para.length > size) { out.push(cur); cur = '' }
+    // a heading starts a new passage, so it stays with the text it introduces
+    if (cur && (cur.length + para.length > size || (/^## /.test(para) && cur.length > size / 3))) { out.push(cur); cur = '' }
     cur = cur ? cur + '\n' + para : para
   }
   if (cur) out.push(cur)
   return out.filter(c => c.trim())
 }
-function rank(chunks, query) {
-  const q = [...new Set(terms(query))]
-  const docs = chunks.map(c => terms(c))
+// BM25 over tokenised passages, plus a bonus for query word pairs that appear side by side ("heat capacity")
+function bm25(docs, query, raw = []) {
+  const seq = terms(query), q = [...new Set(seq)]
+  if (!q.length) return docs.map(() => 0)
+  const pairs = new Set(seq.slice(1).map((w, i) => seq[i] + ' ' + w))
   const N = docs.length || 1
   const avg = docs.reduce((a, d) => a + d.length, 0) / N || 1
-  const df = new Map(q.map(w => [w, docs.filter(d => d.includes(w)).length]))
-  const wantsNumbers = /\b(price|cost|rate|how (much|many)|when|date|score|version|population|salary|weather|temperature|percent|stock)\b/i.test(query)
+  const df = new Map(q.map(w => [w, 0]))
+  for (const d of docs) for (const w of new Set(d)) if (df.has(w)) df.set(w, df.get(w) + 1)
+  const wantsNumbers = /\b(price|cost|rate|how (much|many)|when|date|score|version|population|salary|weather|temperature|percent|stock|year)\b/i.test(query)
   return docs.map((d, i) => {
     const tf = new Map()
     for (const w of d) tf.set(w, (tf.get(w) || 0) + 1)
-    let s = 0
+    let s = 0, hit = 0
     for (const w of q) {
       const f = tf.get(w) || 0
       if (!f) continue
+      hit++
       const idf = Math.log(1 + (N - df.get(w) + 0.5) / (df.get(w) + 0.5))
       s += idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * d.length / avg))
     }
-    if (wantsNumbers && /\d/.test(chunks[i])) s *= 1.25
+    if (!s) return 0
+    if (pairs.size) { let p = 0; for (let k = 1; k < d.length; k++) if (pairs.has(d[k - 1] + ' ' + d[k])) p++; s += Math.min(p, 3) * 0.6 }
+    s *= 0.6 + 0.4 * hit / q.length // passages that cover more of the question beat ones that repeat one word
+    if (wantsNumbers && /\d/.test(raw[i] || '')) s *= 1.25
     if (d.length < 6) s *= 0.5 // fragments
     return s
   })
 }
-// the passages of `text` most relevant to `query`, in page order, within `budget` characters
-function relevant(text, query, budget) {
-  if (text.length <= budget) return text
-  const parts = chunk(text)
-  const scores = rank(parts, query)
-  const keep = new Set([0]) // the opening usually says what the page is
-  let used = parts[0].length
-  for (const i of parts.map((_, i) => i).sort((a, b) => scores[b] - scores[a])) {
-    if (scores[i] <= 0) break
-    if (used + parts[i].length > budget) continue
-    keep.add(i); used += parts[i].length
+const cosine = (a, b) => { let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i] } return d / (Math.sqrt(x * y) || 1) }
+// rank passages ({ text, toks?, vec? }) for a query: BM25, then, with an embedding model, the leading candidates
+// are re-ordered by meaning as well (reciprocal rank fusion), so a passage that says it in other words still wins.
+// Returns [{ k, score, sim }] best first (k = index into passages).
+async function rankPassages(passages, query, { pool = 48 } = {}) {
+  for (const p of passages) p.toks ||= terms(p.text)
+  const scores = bm25(passages.map(p => p.toks), query, passages.map(p => p.text))
+  let order = passages.map((_, k) => ({ k, score: scores[k], sim: null })).sort((a, b) => b.score - a.score)
+  if (!cfg.embed || W().embed === 'off' || passages.length < 2) return order
+  const cand = order.slice(0, pool)
+  try {
+    const need = cand.filter(c => !passages[c.k].vec)
+    const qv = (await cfg.embed([query], 'query'))?.[0]
+    const vecs = need.length ? await cfg.embed(need.map(c => passages[c.k].text), 'doc') : []
+    if (!qv || !vecs) return order
+    need.forEach((c, i) => { passages[c.k].vec = vecs[i] })
+    for (const c of cand) c.sim = passages[c.k].vec ? cosine(qv, passages[c.k].vec) : 0
+    const bySim = [...cand].sort((a, b) => b.sim - a.sim)
+    const rrf = new Map(cand.map((c, i) => [c.k, 1 / (60 + i)]))
+    bySim.forEach((c, i) => rrf.set(c.k, rrf.get(c.k) + 1 / (60 + i)))
+    cand.sort((a, b) => rrf.get(b.k) - rrf.get(a.k))
+    order = [...cand, ...order.slice(pool)]
+  } catch {}
+  return order
+}
+// the best passages of several pages within `budget` characters, grouped by page and in page order:
+// [{ page, text }]. Ranking is across all pages at once, so a page that answers the question gets more room than
+// one that only mentions it; no page takes much more than half the room, and the best hits bring their next
+// passage along for context. A page may come pre-chunked ({ chunks, vecs }) from the library.
+async function retrieve(pages, query, budget, { fallback = true, minRel = 0.15, bestFirst = false } = {}) {
+  const parts = []
+  pages.forEach((p, pi) => (p.chunks || chunk(p.text || '')).forEach((text, i) => parts.push({ pi, i, text, vec: p.vecs?.[i], toks: p.toks?.[i] })))
+  if (!parts.length) return []
+  const all = pi => parts.filter(x => x.pi === pi)
+  if (fallback && parts.reduce((a, x) => a + x.text.length, 0) <= budget) return pages.map((page, pi) => ({ page, text: all(pi).map(x => x.text).join('\n'), score: 1 })).filter(x => x.text)
+  const order = await rankPassages(parts, query)
+  const cap = pages.length > 1 ? budget * 0.55 : budget
+  const keep = new Set(), perPage = new Map(), best = new Map()
+  let used = 0
+  const take = k => {
+    const x = parts[k]
+    if (keep.has(k) || used + x.text.length > budget || (perPage.get(x.pi) || 0) + x.text.length > cap) return false
+    keep.add(k); used += x.text.length; perPage.set(x.pi, (perPage.get(x.pi) || 0) + x.text.length)
+    return true
   }
-  const idx = [...keep].sort((a, b) => a - b)
-  return idx.map((i, k) => (k && i !== idx[k - 1] + 1 ? '[…]\n' : '') + parts[i]).join('\n')
+  // passages far weaker than the best one only match a stray word: leave them out rather than fill the room
+  const top = order[0]?.score || 0
+  const useful = order.filter(o => (o.score > 0 && o.score >= top * minRel) || (o.sim ?? 0) > 0.5)
+  for (const o of useful) if (!best.has(parts[o.k].pi)) best.set(parts[o.k].pi, o)
+  useful.slice(0, 3).forEach(o => { // the best hits, each with the passage after it (often the rest of the answer)
+    if (!take(o.k)) return
+    const next = parts[o.k + 1]
+    if (next && next.pi === parts[o.k].pi) take(o.k + 1)
+  })
+  for (const o of useful) take(o.k)
+  for (const pi of new Set([...keep].map(k => parts[k].pi))) { // a strong page's opening usually says what (and when) it is
+    if ((best.get(pi)?.score || 0) < top * 0.4) continue
+    const first = parts.findIndex(x => x.pi === pi)
+    if (!keep.has(first) && parts[first].text.length < 700) take(first)
+  }
+  if (!keep.size && fallback) parts.forEach((x, k) => { if (x.i === 0) take(k) }) // nothing matched: the openings
+  const out = pages.map((page, pi) => {
+    const mine = [...keep].filter(k => parts[k].pi === pi).sort((a, b) => a - b)
+    const b = best.get(pi)
+    return { page, score: b?.score || 0, sim: b?.sim ?? null, text: mine.map((k, j) => (j && parts[k].i !== parts[mine[j - 1]].i + 1 ? '[…]\n' : '') + parts[k].text).join('\n') }
+  }).filter(x => x.text)
+  // web pages stay in search order (it already weighs official sources); the library has no order of its own
+  return bestFirst ? out.sort((a, b) => (b.sim ?? 0) + b.score - (a.sim ?? 0) - a.score) : out
+}
+// the passages of one page's `text` most relevant to `query`, within `budget` characters
+async function relevant(text, query, budget) {
+  if (text.length <= budget) return text
+  return (await retrieve([{ text }], query, budget))[0]?.text || text.slice(0, budget)
 }
 
 // ---- search engines
@@ -156,8 +255,14 @@ let engine = 'bing' // decided at startup; see detectEngine
 const SEARX_DEFAULT = 'http://127.0.0.1:8888'
 async function detectEngine() {
   const base = cfg.searxng || SEARX_DEFAULT
+  // its health check answers in milliseconds; a test search waits on Google, DuckDuckGo and the rest, and one slow
+  // start used to leave the app on Bing until the next check
   try {
-    const r = await fetch(`${base}/search?q=test&format=json`, { signal: AbortSignal.timeout(2500) })
+    const r = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(3000) })
+    if (r.ok && /^OK/.test((await r.text()).trim())) { engine = 'searxng'; cfg.searxng = base; return }
+  } catch {}
+  try { // older SearXNG without /healthz: a real search
+    const r = await fetch(`${base}/search?q=test&format=json`, { signal: AbortSignal.timeout(8000) }) // slow when its own engines time out
     if (r.ok && /json/.test(r.headers.get('content-type') || '')) { engine = 'searxng'; cfg.searxng = base; return }
   } catch {}
   engine = BRAVE_KEY ? 'brave' : WEB_KEY ? 'ollama' : 'bing'
@@ -187,9 +292,12 @@ function bingTarget(href) {
   if (!m) return href
   try { return Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8') } catch { return href }
 }
+// how recent results must be: '' (any time), day, week, month or year. Each engine spells it differently.
+const BING_FRESH = { day: 'ez1', week: 'ez2', month: 'ez3' }
 async function searchEngine(query, signal) {
+  const fresh = W().fresh
   if (engine === 'searxng') {
-    const res = await fetch(`${cfg.searxng}/search?q=${encodeURIComponent(query)}&format=json&language=en&safesearch=0`, { signal })
+    const res = await fetch(`${cfg.searxng}/search?q=${encodeURIComponent(query)}&format=json&language=en&safesearch=0${fresh ? `&time_range=${fresh}` : ''}`, { signal })
     if (!res.ok) throw new Error(`searxng: HTTP ${res.status}`)
     const j = await res.json()
     const out = (j.results || []).map(r => {
@@ -203,7 +311,7 @@ async function searchEngine(query, signal) {
     return out
   }
   if (engine === 'brave') {
-    const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=8`, { signal, headers: { accept: 'application/json', 'x-subscription-token': BRAVE_KEY } })
+    const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=10${fresh ? `&freshness=p${fresh[0]}` : ''}`, { signal, headers: { accept: 'application/json', 'x-subscription-token': BRAVE_KEY } })
     if (!res.ok) throw new Error(`brave search: ${await errorText(res)}`)
     const j = await res.json()
     return (j.web?.results || []).map(r => ({ title: stripTags(r.title || ''), url: r.url, snippet: stripTags(r.description || '') }))
@@ -214,7 +322,7 @@ async function searchEngine(query, signal) {
     const j = await res.json()
     return (j.results || []).map(r => ({ title: r.title, url: r.url, snippet: (r.content || '').slice(0, 400), page: r.content }))
   }
-  const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en&count=8`, { headers: { ...UA, accept: 'text/html' }, signal })
+  const res = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en&count=10${BING_FRESH[fresh] ? `&filters=${encodeURIComponent(`ex1:"${BING_FRESH[fresh]}"`)}` : ''}`, { headers: { ...UA, accept: 'text/html' }, signal })
   if (!res.ok) throw new Error(`search failed: HTTP ${res.status}`)
   const html = await res.text()
   const out = []
@@ -240,9 +348,9 @@ const queryTerms = q => [...new Set((q.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p
 // order results by how well they match the question. Search engines (Bing especially) pad long questions with
 // news front pages that match one word like "latest", so: words in the title, snippet and address count, results
 // several engines agree on count extra, the engine's own order counts a little, and bare homepages lose points.
-function rerank(results, query) {
+function rerank(results, query, prefer = []) {
   const qt = queryTerms(query)
-  if (!qt.length) return results
+  if (!qt.length && !prefer.length) return results
   return results.map((r, i) => {
     const title = r.title.toLowerCase(), snip = r.snippet.toLowerCase()
     let addr = '', home = false, site = ''
@@ -256,13 +364,16 @@ function rerank(results, query) {
       const h = (title.includes(t) ? 2 : 0) + (snip.includes(t) ? 1 : 0) + (addr.includes(t) ? 1 : 0)
       hit += h; if (h) covered++
     }
-    let score = hit / qt.length + 1.5 * (covered / qt.length) + 0.6 * Math.max(0, (r.engines?.length || 1) - 1) + 0.8 / (1 + i)
+    const n = qt.length || 1
+    let score = hit / n + 1.5 * (covered / n) + 0.6 * Math.max(0, (r.engines?.length || 1) - 1) + 0.8 / (1 + i)
     if (home && qt.length >= 2) score -= 1.5
     // the topic's own site (nodejs.org for node.js, formula1.com for f1) is usually the source to trust
     const official = qt.some(t => { const k = t.replace(/[.\-+#]/g, ''); return k.length >= 2 && (site === k || site.startsWith(k) || (k.length >= 4 && site.includes(k)) || (k === 'f1' && site.includes('formula1'))) })
     if (official) score += 2.5
     if (/(^|\.)wikipedia\.org$/.test(addr.split('/')[0])) score += 1
     if (r.title === 'Instant answer') score += 10
+    // your sites first, but only when the result is on topic: a preferred site's unrelated page is still unrelated
+    if (prefer.length && !r.cloaked && covered / n >= 0.5) score += onSites(r.url, prefer) ? 4 : onSites(r.url, prefer.map(siteHost)) ? 3 : 0
     return { r, score }
   }).sort((a, b) => b.score - a.score).map(x => x.r)
 }
@@ -283,40 +394,106 @@ async function uncloak(r, signal) {
   } catch (e) { if (signal.aborted) throw e }
   return null
 }
+// Wikipedia's own search: never captcha'd, and for studying it's usually the page you want anyway
+async function wikiSearch(query, signal) {
+  try {
+    const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=4&srsearch=${encodeURIComponent(query)}`,
+      { headers: { 'user-agent': 'lilith-desktop/0.1 (local study app)' }, signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) })
+    if (!r.ok) return []
+    const j = await r.json()
+    return (j.query?.search || []).map(x => ({ title: `${x.title} - Wikipedia`, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`,
+      snippet: stripTags(x.snippet || ''), engines: ['wikipedia'] }))
+  } catch (e) { if (signal?.aborted) throw e; return [] }
+}
+// how many of the query's words a result mentions: search engines that think you're a bot serve unrelated pages
+function coverage(r, qt) {
+  const hay = `${r.title} ${r.snippet} ${r.url}`.toLowerCase()
+  return qt.filter(t => hay.includes(t) || (t.length > 4 && hay.includes(t.slice(0, -1)))).length / qt.length
+}
+// a site is a host, maybe with a path: "docs.python.org" or "docs.python.org/3". Subdomains count.
+function onSite(url, site) {
+  try {
+    const u = new URL(url), [host, ...rest] = site.toLowerCase().split('/'), path = rest.length ? '/' + rest.join('/') : ''
+    const h = u.hostname.toLowerCase().replace(/^www\./, '')
+    return (h === host.replace(/^www\./, '') || h.endsWith('.' + host.replace(/^www\./, ''))) && (!path || u.pathname.toLowerCase().startsWith(path.replace(/\/$/, '')))
+  } catch { return false }
+}
+const onSites = (url, sites) => sites.some(s => onSite(url, s))
+// engines ignore a path in site: (site:nodejs.org/docs finds nothing), so searches and filters use the host;
+// a path the user gave still ranks its pages first
+const siteHost = s => s.split('/')[0]
+// one search with the user's site settings applied: "only" searches each of their sites (site:), "prefer" adds one
+// search across them and ranks their pages first, blocked sites never come back.
 async function webSearch(query, signal) {
-  const raw = (await searchEngine(query, signal)).filter(r => {
+  const w = W(), sites = mySites(), only = w.siteMode === 'only' && sites.length > 0
+  const hosts = [...new Set(sites.map(siteHost))]
+  const prefer = w.siteMode === 'prefer' || only ? sites : []
+  const qt = queryTerms(query), need = qt.length >= 3 ? 0.5 : qt.length ? 0.01 : 0
+  // chatty questions ("in one short sentence: what does chlorophyll do?") pad the query with filler words, so a
+  // result also counts if it names the query's key term: its longest word. Wikipedia gets just the key words.
+  const key = [...qt].sort((a, b) => b.length - a.length)[0] || ''
+  const keyWords = [...qt].sort((a, b) => b.length - a.length).slice(0, 3).join(' ')
+  const one = q => searchEngine(q, signal).catch(e => { if (signal?.aborted) throw e; return [] })
+  // one query per site for one or two sites (each gets its best results); more than that share one OR query, so a
+  // search costs at most two requests and engines don't start throwing captchas
+  const orSites = hs => `${query} (${hs.slice(0, 6).map(h => `site:${h}`).join(' OR ')})`
+  const queries = only ? (hosts.length <= 2 ? hosts.map(h => `${query} site:${h}`) : [orSites(hosts)])
+    : [query, ...(prefer.length ? [orSites(hosts)] : [])]
+  const wantWiki = !only || sites.some(s => /wikipedia\.org/.test(s))
+  const [lists, wiki] = await Promise.all([Promise.all(queries.map(one)), wantWiki ? wikiSearch(qt.length > 3 ? keyWords : query, signal) : []])
+  // interleave the lists so each site (or the plain search) gets its best results near the top
+  const found = []
+  for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (l[i]) found.push(l[i])
+  const hasKey = r => key.length >= 6 && `${r.title} ${r.snippet} ${r.url}`.toLowerCase().includes(key)
+  const ok = (r, min) => !qt.length || coverage(r, qt) >= min || hasKey(r) || (only && onSites(r.url, hosts))
+  const relevant = found.filter(r => r.title === 'Instant answer' || ok(r, need))
+  const wikiOk = wiki.filter(r => ok(r, Math.min(need, 0.34)))
+  // keep a couple of Wikipedia results in the mix; all of them if the engine gave nothing usable
+  const raw = [...relevant, ...(relevant.length >= 4 ? wikiOk.slice(0, 2) : wikiOk)].filter(r => {
     if (!r.url || !/^https?:/.test(r.url)) return r.title === 'Instant answer' && r.snippet
     try { return r.cloaked || new URL(r.url).hostname.includes('.') } catch { return false } // a real site has a dot in its name
   })
   // rank, then uncloak only the leading candidates (one small request each, in parallel)
-  const lead = (await Promise.all(rerank(raw, query).slice(0, 14).map(r => uncloak(r, signal)))).filter(Boolean)
+  const lead = (await Promise.all(rerank(raw, query, prefer).slice(0, 18).map(r => uncloak(r, signal)))).filter(Boolean)
   const seen = new Set()
   return lead.filter(r => {
-    if (!r.url) return true // instant answer
+    if (!r.url) return !only // instant answer
     let u
     try { u = new URL(r.url) } catch { return false }
     if (AD_HOSTS.test(u.hostname) || /\/aclick\b/.test(r.url)) return false
+    if (w.blocked.length && onSites(r.url, w.blocked)) return false
+    if (only && !onSites(r.url, hosts)) return false // engines ignore site: now and then
     // the same page listed by two engines, give or take http/https, www., a trailing slash or #fragment
     const key = u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + u.search
     if (seen.has(key)) return false
     seen.add(key)
     return true
-  }).slice(0, 8)
+  }).slice(0, 10)
 }
-
 // ---- reading pages
 function privateHost(host) {
   host = host.replace(/^\[|\]$/g, '').toLowerCase()
   return host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '0.0.0.0' || host === '::1' ||
     /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^f[cd]/.test(host) && host.includes(':')
 }
-const pageCache = new Map() // url -> {title, text, url}, for this session
-async function fetchPage(url, signal) {
+// the links on a page, absolute and without #fragments (the library follows them to read a whole site)
+function pageLinks(html, base) {
+  const out = new Set()
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi)) { // minified pages leave href unquoted
+    try { const u = new URL(decode(m[1] || m[2] || m[3]), base); if (/^https?:$/.test(u.protocol)) { u.hash = ''; out.add(u.href) } } catch {}
+    if (out.size >= 500) break
+  }
+  return [...out]
+}
+
+const pageCache = new Map() // url -> {title, text, url, links}, for this session
+async function fetchPage(url, signal, { noCache = false } = {}) {
   let u
   try { u = new URL(url) } catch { throw new Error(`not a valid URL: ${url}`) }
   if (!/^https?:$/.test(u.protocol)) throw new Error('only http and https links can be opened')
   if (privateHost(u.hostname)) throw new Error('local and private network addresses are blocked')
-  if (pageCache.has(u.href)) return pageCache.get(u.href)
+  if (!noCache && pageCache.has(u.href)) return pageCache.get(u.href)
+  if (pageCache.size > 300) pageCache.delete(pageCache.keys().next().value)
   let page
   if (WEB_KEY && engine === 'ollama') {
     const res = await fetch('https://ollama.com/api/web_fetch', { method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${WEB_KEY}` }, body: JSON.stringify({ url: u.href }) })
@@ -329,7 +506,7 @@ async function fetchPage(url, signal) {
     const type = res.headers.get('content-type') || ''
     if (!/text|json|xml|javascript/.test(type)) throw new Error(`can't read ${type || 'this file type'} (only web pages and text)`)
     const raw = (await res.text()).slice(0, 3_000_000)
-    page = /html/.test(type) ? { ...htmlToText(raw), url: res.url } : { title: '', text: raw, url: res.url }
+    page = /html/.test(type) ? { ...htmlToText(raw), url: res.url, links: pageLinks(raw, res.url) } : { title: '', text: raw, url: res.url }
     if (/html/.test(type) && page.text.length < 200) throw new Error('the page had almost no text (it may need JavaScript)')
   }
   pageCache.set(u.href, page)
@@ -346,21 +523,27 @@ async function runTool(tc, step, signal, g = null) {
       const q = String(args.query || args.q || '').trim()
       step.arg = q
       if (!q) throw new Error('empty query')
-      const results = await webSearch(q, signal)
+      const d = depth()
+      // deep: the user's own words get a search too, when the model's query says something else
+      const alt = W().depth === 'deep' && question && terms(question).join(' ') !== terms(q).join(' ') ? question.slice(0, 200) : ''
+      const lists = await Promise.all([webSearch(q, signal), alt ? webSearch(alt, signal).catch(() => []) : []])
+      const seen = new Set(), results = []
+      for (const r of [...lists[0], ...lists[1].slice(0, 4)]) { const k = r.url || r.title; if (!seen.has(k)) { seen.add(k); results.push(r) } }
       if (!results.length) { step.status = 'done'; step.info = 'no results'; return `No results for "${q}".` }
       // read the top results right away and keep only the passages that match: small models rarely open pages themselves
       step.info = `${results.length} results · reading…`
       // try a few extra results at once, so a blocked or JavaScript-only page doesn't cost a slot;
-      // keep the best-ranked AUTO_READ that worked
-      const cand = results.filter(r => r.url).slice(0, AUTO_READ + 3)
+      // keep the best-ranked ones that worked
+      const cand = results.filter(r => r.url).slice(0, d.read + d.extra)
       const got = await Promise.all(cand.map(r => (r.page ? Promise.resolve({ title: r.title, text: r.page, url: r.url })
         : fetchPage(r.url, AbortSignal.any([signal, AbortSignal.timeout(8000)]))).catch(() => null)))
-      const picked = cand.map((r, i) => [r, got[i]]).filter(([, p]) => p && p.text).slice(0, AUTO_READ)
-      const top = picked.map(([r]) => r), pages = picked.map(([, p]) => p)
-      const focus = `${q} ${question}`
-      const excerpts = pages.map((p, i) => p && p.text && `### ${p.title || top[i].title}\n${p.url}\n${relevant(p.text, focus, EXCERPT_CHARS())}`).filter(Boolean)
+      const picked = cand.map((r, i) => [r, got[i]]).filter(([, p]) => p && p.text).slice(0, d.read)
+      const pages = picked.map(([r, p]) => ({ ...p, title: p.title || r.title, date: r.date || '' }))
+      // all the pages' passages are ranked together, so the room goes to the pages that actually answer it
+      const excerpts = (await retrieve(pages, `${q} ${question}`, SEARCH_CHARS()))
+        .map(x => `### ${x.page.title}${x.page.date ? ` (${x.page.date})` : ''}\n${x.page.url}\n${x.text}`)
       step.status = 'done'
-      step.info = `${results.length} results · read ${excerpts.length} page${excerpts.length === 1 ? '' : 's'}`
+      step.info = `${results.length} results · read ${excerpts.length} page${excerpts.length === 1 ? '' : 's'}${W().fresh ? ` · past ${W().fresh}` : ''}`
       return 'Search results:\n\n' + results.map((r, i) => `${i + 1}. ${r.title}${r.date ? ` (${r.date})` : ''}\n   ${r.url}\n   ${r.snippet.slice(0, 300)}`).join('\n\n') +
         (excerpts.length ? '\n\nRelevant passages from the top results:\n\n' + excerpts.join('\n\n') : '')
     }
@@ -368,10 +551,20 @@ async function runTool(tc, step, signal, g = null) {
       const url = String(args.url || args.link || '').trim()
       step.arg = hostPath(url)
       const page = await fetchPage(url, signal)
-      const body = relevant(page.text, `${args.focus || ''} ${question}`, PAGE_CHARS())
+      const body = await relevant(page.text, `${args.focus || ''} ${question}`, PAGE_CHARS())
       step.status = 'done'
       step.info = page.text.length > PAGE_CHARS() ? `kept ${kfmt(body.length)} of ${kfmt(page.text.length)} chars` : `${kfmt(page.text.length)} chars`
       return `Title: ${page.title || '(none)'}\nURL: ${page.url}\n\n${body}`
+    }
+    if (name === 'search_sources') {
+      const q = String(args.query || args.q || '').trim()
+      step.arg = q
+      if (!q) throw new Error('empty query')
+      if (!cfg.library?.size()) throw new Error('no saved sources yet')
+      const r = await cfg.library.search(`${q} ${question}`, LIBRARY_CHARS(), { min: 0 })
+      step.status = 'done'
+      step.info = r.hits.length ? `${r.hits.length} page${r.hits.length === 1 ? '' : 's'}` : 'nothing matched'
+      return r.hits.length ? `From the user's saved sources:\n\n${r.text}` : `Nothing in the saved sources matches "${q}". Try other words, or web_search.`
     }
     throw new Error(`unknown tool ${name}`)
   } catch (e) {
@@ -385,37 +578,44 @@ async function runTool(tc, step, signal, g = null) {
 
 // ---- image search: pictures and diagrams the model can show while it explains
 async function imageSearch(query, signal) {
+  let out = []
   if (engine === 'searxng') {
     try {
       const res = await fetch(`${cfg.searxng}/search?q=${encodeURIComponent(query)}&format=json&categories=images&safesearch=1`, { signal })
       if (res.ok) {
         const j = await res.json()
-        const out = (j.results || []).filter(r => r.img_src && /^https?:/.test(r.img_src))
+        out = (j.results || []).filter(r => r.img_src && /^https?:/.test(r.img_src))
           .map(r => ({ title: r.title || '', image: r.img_src, page: r.url || '', size: r.resolution || '' }))
-        if (out.length) return out.slice(0, 8)
+        if (out.length >= 4) return out.slice(0, 8)
       }
     } catch (e) { if (signal?.aborted) throw e }
   }
-  const res = await fetch(`https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC2&first=1&safeSearch=Moderate`, { headers: { ...UA, accept: 'text/html' }, signal })
-  if (!res.ok) throw new Error(`image search failed: HTTP ${res.status}`)
+  // a gallery needs a few pictures: SearXNG sometimes finds only one or two (often off-topic), so Bing tops it up
+  let res
+  try { res = await fetch(`https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC2&first=1&safeSearch=Moderate`, { headers: { ...UA, accept: 'text/html' }, signal }) }
+  catch (e) { if (out.length && !signal?.aborted) return out; throw e }
+  if (!res.ok) { if (out.length) return out; throw new Error(`image search failed: HTTP ${res.status}`) }
   const html = await res.text()
-  const out = []
+  const bing = []
   for (const m of html.matchAll(/\bm="(\{[^"]+\})"/g)) {
     try {
       const j = JSON.parse(decode(m[1]))
-      if (j.murl && /^https?:/.test(j.murl)) out.push({ title: decode(j.t || ''), image: j.murl, page: j.purl || '', size: '' })
+      if (j.murl && /^https?:/.test(j.murl)) bing.push({ title: decode(j.t || ''), image: j.murl, page: j.purl || '', size: '' })
     } catch {}
-    if (out.length >= 8) break
+    if (bing.length >= 8) break
   }
-  return out
+  return bing.length ? [...bing, ...out.filter(o => !bing.some(b => b.image === o.image))].slice(0, 8) : out
 }
 
 export const TOOLS = [
   { type: 'function', function: { name: 'web_search', description: 'Search the internet. Returns results (title, URL, snippet) plus the most relevant passages from the top pages. Use it for current events, docs, facts you are unsure of, or anything after your training data.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'the search query' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'fetch_url', description: 'Open a web page and return the parts relevant to what you are looking for.', parameters: { type: 'object', properties: { url: { type: 'string', description: 'full http(s) URL' }, focus: { type: 'string', description: 'what you are looking for on the page (optional)' } }, required: ['url'] } } },
   { type: 'function', function: { name: 'image_search', description: 'Find pictures or diagrams on the internet (anatomy diagrams, maps, charts, labelled figures, photos of things). Returns image URLs you can show the user with markdown ![caption](url). Use it when a picture would explain something better than words.', parameters: { type: 'object', properties: { query: { type: 'string', description: 'what the picture should show, e.g. "labelled diagram of a plant cell"' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'search_sources', description: "Search the user's own library of saved web pages (sites and pages they added on purpose). Returns the most relevant passages with their URLs. Try it first for anything those pages may cover.", parameters: { type: 'object', properties: { query: { type: 'string', description: 'what to look for' } }, required: ['query'] } } },
 ]
 export const TOOL_NAMES = new Set(TOOLS.map(t => t.function.name))
+// the tools a model gets this turn: search_sources only once there's something saved
+export const webTools = () => TOOLS.filter(t => t.function.name !== 'search_sources' || cfg.library?.size())
 
 // run one tool call; step is updated in place ({ name, arg, status, info, images? }) for the UI
 export async function runWebTool(tc, step, signal, question = '') {
@@ -441,5 +641,5 @@ export async function runWebTool(tc, step, signal, question = '') {
   }
 }
 
-export { webPrompt, detectEngine, hostPath, fetchPage, privateHost, UA }
+export { webPrompt, sitesNote, detectEngine, hostPath, fetchPage, privateHost, UA, webSearch, imageSearch, chunk, terms, retrieve, rankPassages, onSites }
 export const engineName = () => ENGINE_NAME[engine] || engine

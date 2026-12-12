@@ -373,7 +373,7 @@ SearXNG wins over both if it's running.
 
 ## Thinking models
 
-qwen3.5, qwen3, gemma4 and the Qwen3.8-27B models can "think" before answering. That gives better answers on hard problems, but it can take a long time: qwen3.5:9b spent 57 seconds thinking about a two-line hello world.
+qwen4, qwen3.5, qwen3 and gemma4 can "think" before answering. That gives better answers on hard problems, but it can take a long time: qwen3.5:9b spent 57 seconds thinking about a two-line hello world.
 
 | Setting | Effect |
 |---|---|
@@ -394,7 +394,7 @@ The context window is how much text the model can see at once: your conversation
 lilith asks for **16,384 tokens** by default. That's comfortable for web use, and qwen3.5:9b still fits fully on your 12 GB GPU.
 
 - A bigger window uses more VRAM. If a model stops fitting, part of it runs on the CPU and gets much slower, and the **Loaded** line shows something like `78% GPU / 22% CPU`.
-- For the larger models (gemma4 31B, the 27B models), try `/ctx 8192` if they spill over.
+- For qwen4 (28 GB), try `/ctx 8192` if replies crawl; it never fully fits on the GPU.
 - The **Context** line shows how much of the window the last reply used.
 - Changes apply on the next message. Ollama reloads the model, so that one reply starts a bit slower.
 
@@ -406,12 +406,28 @@ lilith asks for **16,384 tokens** by default. That's comfortable for web use, an
 |---|---|---|---|---|
 | `qwen3.5:9b` | 6.6 GB | ✓ | ✓ | Default. Good all-rounder, ~60 tok/s on your GPU, also supports images in Ollama. |
 | `qwen3:8b` | 5.2 GB | ✓ | ✓ | Slightly smaller and faster |
-| `gemma4:31b-it-q4_K_M` | 20 GB | ✓ | ✓ | Smartest here, but bigger than your 12 GB VRAM, so partly on the CPU and slow |
-| `Swift-1.5-Qwen3.8-27B` (IQ3_XXS) | 10 GB | ✓ | ✓ | Strong, and just fits on the GPU; keep the context modest |
-| `Qwen3.8-27B` (IQ2_XXS) | 9 GB | ✓ | ✓ | Heavily compressed 27B model; quality varies |
+| `qwen4:35b-a3b-iq3xxs` | 28 GB | ✓ | ✓ | Smartest here, also reads images. Unsloth's 3-bit Qwen4-35B-A3B; only ~3B parameters work per word, so it runs at 20–27 tok/s even though two thirds of it sits in RAM. The first load takes about 3 minutes and the first few replies are slow. Uses most of your RAM, so close big apps first |
+| `gemma4:12b-it-qat` | 7.2 GB | ✓ | ✓ | Fits on the GPU, reads images |
 | `qwen2.5:1.5b` | 1 GB | weak | ✗ | Very fast, but too small to use web tools well |
 
 To add a model, run `ollama pull <name>` in any terminal, then `/models` in the app.
+
+### Hugging Face models (hf-server.py)
+
+Some models are only released as safetensors with their own custom code, so neither Ollama nor llama.cpp can load them. For those, `hf-server.py` loads the model with Hugging Face transformers (4-bit by default) and serves it on the same port and API as llama-server. You add it to `llama.json` like a GGUF model, but with a `cmd` that starts the Python server:
+
+```json
+{
+  "name": "sensenova-loop-9b",
+  "path": "C:\\Users\\k1mchi\\models\\SenseNova-Loop-9B",
+  "params": "9B", "quant": "bnb 4-bit",
+  "cmd": ["C:\\Program Files\\Python310\\python.exe", "C:\\Users\\k1mchi\\mascot-chat\\hf-server.py"]
+}
+```
+
+It needs `torch` (CUDA), `transformers`, `accelerate`, `bitsandbytes`, `fastapi` and `uvicorn`. `flash-linear-attention` with `triton-windows` speeds up models that use linear attention. The first reply after a restart is slower while their kernels compile, and they're cached afterwards. Add `"args": ["--bits", "8"]` (or `"16"`) to trade VRAM for quality.
+
+Running on battery is much slower: the CPU throttles, and this server is limited by the CPU more than the GPU.
 
 ---
 
@@ -505,7 +521,25 @@ Settings are saved to `config.json` as you change them. You can also edit it whi
 
 ## Desktop app
 
-The same lilith in her own window, built for studying. Double-click **`LilithApp.exe`** (or run `node desktop\server.mjs --open`). It starts a small local server on `http://127.0.0.1:7477` and opens it as an app window (Edge's app mode, with its own profile and taskbar entry). It quits by itself about 20 seconds after you close the last window. It uses the same models as the terminal: Ollama, llama.cpp (`llama.json`) and Claude through your Claude Code login. There are no npm packages; the rendering libraries live in `desktop\public\vendor`.
+The same lilith in her own window, built for studying. It's a **standalone app**: double-click **`LilithApp.exe`**, or `dist\Lilith-win32-x64\Lilith.exe` itself (`npm run build:app:shortcut` also puts it in the Start menu). No browser is involved: the app runs lilith's server inside its own process (Electron), draws its own window, keeps its own taskbar entry, remembers its size and place, and quits when you close it. Links from answers open in your normal browser. It uses the same models as the terminal: Ollama, llama.cpp (`llama.json`) and Claude through your Claude Code login.
+
+| How | What to do |
+|---|---|
+| **The app** | `LilithApp.exe`, or `dist\Lilith-win32-x64\Lilith.exe` |
+| **From the repo, no build** | `npm run app` (runs Electron from `node_modules`) |
+| **Rebuild the app** | `npm run build:app` (only needed when `desktop\electron\main.mjs` or `preload.cjs` change, or the folder moves) |
+| **Old browser mode** | `npm run web` (`node desktop\server.mjs --open`: Edge's app mode) |
+
+The packaged `Lilith.exe` is a thin shell: `resources\app\home.json` points back at this folder, so edits to `desktop\` show up on the next start without rebuilding. First-time setup after cloning: `npm install`, then `npm run build:app`. Keys a browser would have still work: **F5** reload, **Ctrl ±/0** zoom, **F11** full screen, **Ctrl+Shift+I** dev tools; right-click gives spelling fixes, cut, copy and paste.
+
+**Search, directly** (**Ctrl+K**, or *search* in the top bar). Results come straight from the search engine with no model in between:
+
+- **web**: results with their snippets. **read here** opens the page's text inside the app; **ask about it** attaches the page to a message and asks your question about it; **map it** turns the page into a mind map; **open** sends it to your browser. The reader has the same moves, plus flashcards and notes from the page.
+- **images**: diagrams and pictures. Click one to see it big; **add to message** attaches it so a vision model can look at it.
+- **my stuff**: your chats, notes, flashcards and every mind map node, searched as you type. Opening a chat scrolls to the matching message; opening a map node opens the map with that node selected.
+- Above the results: **ask lilith** (Ctrl+Enter), **researched mind map**, **flashcards** and **notes** for whatever you typed. **Tab** switches web / images / my stuff, ↑ ↓ and Enter pick a result. Select text in an answer and **look it up** searches it.
+
+Search results that don't mention what you searched for are dropped (search engines that think you're a bot serve unrelated pages), and Wikipedia's own search is mixed in, so there's always something real for study topics.
 
 **Images in, snips out.** Paste a screenshot (Ctrl+V), drop files on the window, attach with ⊕, or press ✂ (**Ctrl+Shift+S**) to snip part of your screen with Windows' snipping overlay. Each image gets a label (`img1`, `img2`…). While explaining, the model can point back at your images, and the app draws what it writes:
 
@@ -517,19 +551,39 @@ The same lilith in her own window, built for studying. Double-click **`LilithApp
 
 Local models also get an `image_search` tool. Math in `$…$` and `$$…$$` is typeset (KaTeX), and code is highlighted. Use a model with the **eyes** badge (gemma4, qwen3.5) or Claude. Claude places its boxes most precisely; small local models land roughly in the right area, and the app pads every snip to make up for it. For PDFs, the text goes along, and **▦ pages** sends the pages you choose as pictures, so the model can see diagrams and snip them. Scanned PDFs do that automatically.
 
+**Your sources** (the **sources** pill at the top): paste links, as many at once as you like.
+
+- A bare domain (`docs.python.org`) is a **site**. Web searches rank its pages first, or search only your sites (settings → your sites). **crawl** reads up to 10–100 of its pages into your library, following its own links.
+- A link to one page is a **page**. It's read once and saved, so answers can use it even with the internet off. Click the badge to switch between site and page.
+- Saved passages that clearly match a question go to the model on every message, shown as a **your sources** step (settings → use my saved pages). Local models also get a `search_sources` tool. **test it** in the sources window shows what a question would find.
+- Saved pages live in `desktop/data/library.json`.
+
+**Web settings** (settings → web & sources): **search depth** (quick reads 2 pages, normal 4, deep 7 and also searches your own words), **results from** (any time, past day/week/month/year), **your sites** (prefer, only, or ignore), **never use these sites**, and **rank passages by meaning**. Ranking always uses words (BM25 with stemming and a bonus for phrases). With an Ollama embedding model installed (`ollama pull nomic-embed-text`) it reranks by meaning too. Passages from all the pages a search reads are ranked together, so the page that actually answers gets the room. Claude searches with its own tools, but it's still told about your sites and blocked sites and gets your matching saved pages.
+
 **Study tools** (✎, or **Ctrl+B**):
 
 - **tutor.** Set a topic and a style: tutor, socratic, eli5, exam cram, or feynman (you explain it and she tears it apart). Quick moves: teach from zero, practice problems, summary, cheat sheet, common mistakes, explain with pictures.
 - **cards.** Flashcard decks from the chat, a topic, a note or any answer, reviewed with spaced repetition (again / hard / good / easy; space flips, 1–4 grades). Select text in an answer, then **+ flashcard**.
 - **quiz.** Multiple choice from the chat or a topic, with an explanation for each answer. **go over my mistakes** sends the ones you missed back to the chat.
 - **notes.** Study notes from the chat, or **save as note** under any answer. Export as `.md`.
-- **map.** A mind map of the chat or a topic (**Ctrl+Shift+M**), opened full-window: drag to move, scroll to zoom, ± folds a branch, click a node for its note, then **explain** or **quiz me** on it. Export as PNG or SVG.
+- **map.** A mind map of the chat or a topic (**Ctrl+Shift+M**), opened full-window. Pick how much detail (**quick overview**, **detailed**, **exam-ready**) and whether to **research it on the web first**. Each node has a short label, a one-line note, a detail (the mechanism, numbers, formulas in LaTeX, an example or the common mistake) and a kind (◆ concept, ⟳ process, ∑ formula, ✎ example, ⚠ warning…). Dashed **cross-links** connect related ideas in different branches; select a node to see its links labelled. Small models write thin maps, so after the map opens lilith **deepens** the thinnest branches one at a time (all of them on exam-ready), and you can watch them grow.
+  - Main branches spread out on both sides of the centre. A folded node shows **+N** (how many are hidden): click it to unfold.
+  - Click a node for its panel: **explain**, **quiz me**, **✺ expand** (more branches under it, written by the model), **look up** (web search), **+ branch**, **rename**, **delete**.
+  - Edit right on the map: **double-click** a node to rename it, **Tab** adds a branch under the selected one (Tab again keeps going), **drag** a node onto another to move it there. **Ctrl+Z** / **Ctrl+Y** undo and redo any edit, so deleting doesn't ask first.
+  - LaTeX in labels shows as symbols (`$\mu$` → μ, `x^2` → x²).
+  - Keys: ← → ↑ ↓ move between nodes (← and → follow the picture: outwards to the branches, back towards the centre), **Space** folds, **Tab** adds, **E** expands with AI, **Enter** explains, **F2** renames, **Delete** deletes, **F** fits, **Ctrl+F** finds (Enter steps through the matches), **Ctrl+Z** undoes.
+  - **ask about this map…** sends your question to the chat with the whole map as context.
+  - **export ▾**: **PNG**, **SVG** or a **markdown outline** with every detail, or save it as **notes**. The study pack PDF has the map plus the outline.
 - **Pomodoro** in the top bar (click: start or pause, right-click: reset; set the lengths in ⚙).
+- **Folders** for chats: the folder button next to "search chats" makes one. Drag a chat onto a folder, or right-click a chat to move it (or take it out). Click a folder to fold it; right-click it to rename or delete it (its chats stay).
+- **Live stats** under the chat list, every 3 seconds: how full this chat's **context** is (turns gold, then red, as it fills; once it's full the oldest messages fall out of what the model sees), **GPU** load, **VRAM** (hover for what each loaded model takes) and **RAM**.
+- **Search** (Ctrl K) works without a model. In the reader, type your own question in the ask box, or select a passage first to ask about just that part. **ask about it** on a web result asks for your question, and on a picture sends it to the chat with your question.
+- **Answer length** in ⚙: **brief**, **normal** (whatever the model does by itself), **detailed** (the default: the why and how, examples, common mistakes) or **exhaustive** (study-guide level, often 1000+ words). Small models write short answers unless they're told to go deep; on gemma4:e4b, detailed runs about 65% longer than normal and exhaustive nearly 3×.
 - **Select text in any answer** for *simpler*, *example*, *go deeper* and *quiz me*.
 
-**✓ done** (**Ctrl+Shift+E**) wraps up a study session: minutes studied, questions, snips and quiz score, then a **study pack PDF** saved to Downloads. Pick what goes in: a recap written by the model (what you covered, what you nailed, what to review, next steps), the mind map, notes, a glossary of key terms, printable cut-out flashcards, quiz results with your mistakes, and the whole conversation with its snips and pictures. Missing pieces (mind map, notes) are made on the spot. Headless Edge prints it.
+**✓ done** (**Ctrl+Shift+E**) wraps up a study session: minutes studied, questions, snips and quiz score, then a **study pack PDF** saved to Downloads. Pick what goes in: a recap written by the model (what you covered, what you nailed, what to review, next steps), the mind map, notes, a glossary of key terms, printable cut-out flashcards, quiz results with your mistakes, and the whole conversation with its snips and pictures. Missing pieces (mind map, notes) are made on the spot. The app prints it with its own Chromium (browser mode uses headless Edge).
 
-Also: **read aloud** under each answer, a 🎙 mic to talk instead of typing (Edge's speech recognition), **focus mode** (**Ctrl+.**) to hide the side panels, a daily **streak** with today's counts under her, and **Ctrl+/** for every shortcut. When a model makes up an image link that doesn't load, the app swaps in a picture search for its description.
+Also: **read aloud** under each answer (a human-sounding Kokoro voice that runs offline, picked in settings; the first use downloads ~160 MB), a 🎙 mic to talk instead of typing (Windows speech recognition in the app, offline; the browser's in browser mode), **focus mode** (**Ctrl+.**) to hide the side panels, a daily **streak** with today's counts under her, and **Ctrl+/** for every shortcut. When a model makes up an image link that doesn't load, the app swaps in a picture search for its description.
 
 Its chats, images, decks, notes and settings live in `desktop\data\` (not in git), separate from the terminal app's `chats\`. Claude runs there with read-only tools plus web search, so it can open your images but can't change your files.
 
@@ -551,7 +605,9 @@ Its chats, images, decks, notes and settings live in `desktop\data\` (not in git
 | `searxng\settings.yml` | Settings for your local SearXNG search engine |
 | `package.json` | Marks the folder as an ES module project |
 | `desktop\` | The desktop app (see [Desktop app](#desktop-app)) |
-| `LilithApp.exe` | Opens the desktop app with no console window (built from `launcher\LilithApp.cs`) |
+| `LilithApp.exe` | Opens the desktop app with no console window: the standalone build if there is one (built from `launcher\LilithApp.cs`) |
+| `desktop\electron\` | The standalone app's shell: `main.mjs` (window, PDF printing, downloads), `preload.cjs`, `build.mjs` (packages `dist\Lilith-win32-x64\`) |
+| `dist\` | The built app (not in git) |
 | `README.md` | This file |
 
 ### Testing without a terminal

@@ -17,6 +17,19 @@ Made 2026-11-25. Most important first.
 - [x] Colour swatches after `#hex`, `0xhex`, `rgb()`, `hsl()` in messages, code, diffs and the input box
 - [x] Claude Code-style input: `!` shell mode, queued messages, `@path` tab completion, Shift+Tab permission modes, Ctrl+K, Ctrl+Z undo, history and drafts kept across restarts
 
+## Standalone app (2026-11-28)
+
+- [x] Electron shell (`desktop/electron/`): the server runs in-process, its own window, PDFs printed by its own Chromium, downloads straight to Downloads, links open in the browser
+- [x] No `prompt()` (Electron has none): the PDF page picker and "+ flashcard" use a dialog
+- [x] Mic: Windows speech recognition in the app (Chromium's cloud speech isn't there)
+- [x] Direct search (Ctrl+K): web, images, my stuff (chats, notes, cards, map nodes), a page reader
+- [x] Search: drop results that don't mention the query, mix in Wikipedia (Bing and SearXNG's Bing were serving unrelated pages)
+- [x] Mind maps: detail levels, web research, kinds, details, cross-links, AI expand, auto-deepen, find, edit, keys, md export, ask about the map
+- [x] LaTeX in study-tool JSON: `\text` no longer turns into a tab
+- [ ] **Try the mic for real** with a microphone plugged in (the endpoint is tested; it ends quietly with no speech)
+- [ ] **Map links by label** break if two nodes share a label; give nodes ids if that bites
+- [ ] **An installer** (electron-builder) if lilith ever leaves this PC; today the app points at this folder
+
 ## Desktop app (added 2026-11-27)
 
 - [ ] **Try ✂ snip for real.** The snipping overlay and clipboard pickup can't be tested headless. The PowerShell parses; everything else is tested.

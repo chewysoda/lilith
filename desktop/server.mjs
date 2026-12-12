@@ -2,26 +2,31 @@
 // lilith desktop: the chat as its own app window. A small local server (no npm packages) serves the UI in
 // desktop/public and talks to Ollama, llama.cpp and Claude Code the same way the terminal app does.
 //   node desktop/server.mjs          start it, then open http://127.0.0.1:7477
-//   node desktop/server.mjs --open   start it and open it as an app window (Edge --app); it quits when the window closes
+//   node desktop/server.mjs --open   start it and open it in a browser's app mode (Edge --app); it quits when the window closes
+// The standalone app (desktop/electron/main.mjs) imports this file and calls start(): the server then runs inside
+// the app's own process and the app draws the window itself.
 import http from 'node:http'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync, statSync, createReadStream } from 'node:fs'
-import { join, dirname, extname, basename } from 'node:path'
+import { join, dirname, extname, basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 import { randomBytes } from 'node:crypto'
-import { TOOLS, TOOL_NAMES, runWebTool, webPrompt, detectEngine, engineName, configure as configureWeb, privateHost, UA } from './web.mjs'
+import { TOOL_NAMES, webTools, runWebTool, webPrompt, sitesNote, detectEngine, engineName, configure as configureWeb, privateHost, UA, webSearch, imageSearch, fetchPage, WEB_DEFAULTS, LIBRARY_CHARS } from './web.mjs'
+import { createLibrary } from './library.mjs'
+import { speakWav, ttsStatus, warmTts } from './tts.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE) // the terminal app's folder: her.mjs, her.json, config.json, llama.json, lilith.ico
 const PUB = join(HERE, 'public')
-const DATA = join(HERE, 'data')
+const DATA = process.env.LILITH_DATA || join(HERE, 'data') // LILITH_DATA: another folder, e.g. for tests
 const CHATS = join(DATA, 'chats'), IMAGES = join(DATA, 'images')
 for (const d of [DATA, CHATS, IMAGES]) mkdirSync(d, { recursive: true })
 const PORT = +(process.env.LILITH_PORT || 7477)
 const HOST = '127.0.0.1'
 const ORIGIN = `http://${HOST}:${PORT}`
 const OPEN = process.argv.includes('--open')
+const DIRECT = !!process.argv[1] && fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase() // run with node, not imported
 
 // ---------------------------------------------------------------- settings
 const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return d } }
@@ -32,10 +37,13 @@ const settings = {
   web: term.web === 'always' ? 'auto' : term.web === false ? 'off' : 'auto', // off | auto | always
   think: null, showThinking: false, sass: term.sass ?? true, system: '', ctx: term.ctx || 16384, temperature: null,
   study: { topic: term.study || '', style: 'tutor' }, pomodoro: { work: 25, rest: 5 },
+  folders: [], // chat folders: [{ id, name, open }]
+  length: 'detailed', // answer length: brief, normal, detailed or exhaustive
+  voice: 'af_nicole', voiceSpeed: 1, // read aloud: a Kokoro voice id (or 'system' for the browser's own voices) and how fast
   ...readJson(SET_FILE, {}),
 }
+settings.webcfg = { ...WEB_DEFAULTS, ...(settings.webcfg || {}) } // search depth, freshness, your sites, blocked sites, library, embeddings
 const saveSettings = () => writeFileSync(SET_FILE, JSON.stringify(settings, null, 2))
-configureWeb({ searxng: term.searxng || '', ctx: settings.ctx })
 
 // ---------------------------------------------------------------- models
 function ollamaBase() {
@@ -48,6 +56,7 @@ function ollamaBase() {
 }
 const OLLAMA = ollamaBase()
 async function api(path, body, signal) {
+  if (llamaProc && body?.model && /^\/api\/(chat|generate)$/.test(path) && body.keep_alive !== 0) stopLlama() // one GPU: make room
   const res = await fetch(OLLAMA + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal } : { signal })
   if (!res.ok) throw new Error(await errorText(res))
   return res.json()
@@ -68,6 +77,50 @@ async function modelCaps(name) {
   if (!caps.has(name)) { try { caps.set(name, (await api('/api/show', { model: name })).capabilities || []) } catch { return [] } }
   return caps.get(name)
 }
+
+// ---------------------------------------------------------------- embeddings: ranking passages by meaning
+// Used when an Ollama embedding model is installed (ollama pull nomic-embed-text, or embeddinggemma, bge-m3,
+// mxbai-embed-large…) and settings allow it. Without one, ranking is word-based only, which still works.
+const EMBED_PREF = ['nomic-embed-text', 'embeddinggemma', 'bge-m3', 'mxbai-embed-large', 'snowflake-arctic-embed', 'granite-embedding', 'all-minilm']
+let embedPick = { name: null, at: 0 }
+async function embedModel() {
+  if (settings.webcfg.embed === 'off') return null
+  if (Date.now() - embedPick.at < 60000) return embedPick.name
+  embedPick.at = Date.now()
+  try {
+    const names = ((await api('/api/tags')).models || []).map(m => m.name)
+    const emb = []
+    for (const n of names) if (/embed|bge|minilm|e5-|gte-/i.test(n) || (await modelCaps(n)).includes('embedding')) emb.push(n)
+    const rank = n => { const i = EMBED_PREF.findIndex(p => n.startsWith(p)); return i < 0 ? 99 : i }
+    embedPick.name = emb.sort((a, b) => rank(a) - rank(b))[0] || null
+  } catch { embedPick.name = null }
+  return embedPick.name
+}
+// nomic-style models want their task named in front of the text
+const embedPrefix = (model, kind) => /nomic/.test(model) ? (kind === 'query' ? 'search_query: ' : 'search_document: ') : ''
+async function embed(texts, kind = 'doc') {
+  const model = await embedModel()
+  if (!model || !texts.length) return null
+  const out = []
+  try {
+    for (let i = 0; i < texts.length; i += 64) {
+      const input = texts.slice(i, i + 64).map(t => embedPrefix(model, kind) + String(t).slice(0, 4000))
+      const r = await api('/api/embed', { model, input, truncate: true, keep_alive: '10m' }, AbortSignal.timeout(60000))
+      if (!r.embeddings?.length) return null
+      out.push(...r.embeddings)
+    }
+  } catch { embedPick.at = 0; return null } // try finding a model again next time
+  return out
+}
+const library = createLibrary(DATA, { embed })
+// blocked sites as the user typed them ("pinterest.com, https://www.quora.com/") -> ["pinterest.com", "quora.com"]
+const cleanSites = v => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map(s => String(s).trim().toLowerCase()
+  .replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, m => m.startsWith('/') ? m.replace(/[?#].*$/, '').replace(/\/+$/, '') : ''))
+  .filter(s => /^[\w-]+(\.[\w-]+)+(\/|$)/.test(s)))]
+// searxng only at startup: detectEngine fills in the address it finds, and a settings save mustn't wipe it
+const configureAll = () => configureWeb({ ctx: settings.ctx, web: settings.webcfg, embed, library })
+configureWeb({ searxng: term.searxng || '' }); configureAll()
+
 let ollamaUp = false, ollamaLaunched = false
 async function listModels() {
   const out = []
@@ -76,7 +129,7 @@ async function listModels() {
     ollamaUp = true
     const ms = (tags.models || []).sort((a, b) => a.name.localeCompare(b.name))
     const cs = await Promise.all(ms.map(m => modelCaps(m.name)))
-    ms.forEach((m, i) => out.push({ name: m.name, kind: 'ollama', params: m.details?.parameter_size || '', quant: m.details?.quantization_level || '', family: m.details?.family || '', size: m.size, caps: cs[i] }))
+    ms.forEach((m, i) => cs[i].includes('embedding') && !cs[i].includes('completion') ? null : out.push({ name: m.name, kind: 'ollama', params: m.details?.parameter_size || '', quant: m.details?.quantization_level || '', family: m.details?.family || '', size: m.size, caps: cs[i] }))
   } catch { ollamaUp = false; startOllama() }
   for (const m of LLAMA.models || []) if (m?.name && m.path) out.push({ name: `llama:${m.name}`, kind: 'llama', params: m.params || '', quant: m.quant || 'gguf', caps: ['completion', 'tools', 'thinking'] })
   for (const m of ['opus', 'sonnet', 'haiku']) out.push({ name: `claude:${m}`, kind: 'claude', params: 'cloud', quant: 'claude code', caps: ['completion', 'tools', 'vision', 'thinking'] })
@@ -96,22 +149,34 @@ function startOllama() {
 let llamaProc = null
 function stopLlama() { if (llamaProc) { try { llamaProc.child.kill() } catch {} llamaProc = null } }
 process.on('exit', stopLlama)
+// llama-server keeps its model in VRAM; left running it starves Ollama (every Ollama model crawls or fails to load).
+// Like Ollama's own keep-alive: let it go after 5 idle minutes, never while it's answering.
+const LLAMA_IDLE = 5 * 60 * 1000
+setInterval(async () => {
+  const p = llamaProc
+  if (!p?.ready || Date.now() - (p.used || 0) < LLAMA_IDLE) return
+  try { const slots = await (await fetch(LLAMA_URL + '/slots', { signal: AbortSignal.timeout(2000) })).json(); if (slots.some?.(x => x.is_processing)) { p.used = Date.now(); return } } catch {}
+  if (llamaProc === p) stopLlama()
+}, 60000).unref()
 async function ensureLlama(name, signal) {
   const m = (LLAMA.models || []).find(x => `llama:${x.name}` === name)
   if (!m) throw new Error(`${name} isn't in llama.json`)
   const ctx = settings.ctx || 8192
   if (!(llamaProc && llamaProc.name === name && llamaProc.ctx === ctx && llamaProc.child.exitCode === null)) {
     stopLlama()
-    if (!LLAMA.server || !existsSync(LLAMA.server)) throw new Error(`llama-server not found at ${LLAMA.server || '(llama.json "server" is empty)'}`)
+    // a model can bring its own server ("cmd": [exe, ...args], e.g. hf-server.py for Hugging Face models)
+    const [exe, ...pre] = m.cmd?.length ? m.cmd : [LLAMA.server]
+    if (!exe || (!m.cmd && !existsSync(exe))) throw new Error(`llama-server not found at ${exe || '(llama.json "server" is empty)'}`)
     try { for (const p of (await api('/api/ps')).models || []) await api('/api/generate', { model: p.name, keep_alive: 0 }).catch(() => {}) } catch {}
-    const args = ['-m', m.path, '--host', '127.0.0.1', '--port', String(LLAMA.port), '-c', String(ctx), '-ngl', '99', '--jinja', ...(LLAMA.args || []), ...(m.args || [])]
-    const child = spawn(LLAMA.server, args, { cwd: dirname(LLAMA.server), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+    const args = [...pre, '-m', m.path, '--host', '127.0.0.1', '--port', String(LLAMA.port), '-c', String(ctx), '-ngl', '99', '--jinja', ...(m.cmd ? [] : LLAMA.args || []), ...(m.args || [])]
+    const child = spawn(exe, args, { cwd: dirname(exe), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
     let tail = ''
     child.stderr.on('data', d => { tail = (tail + d).slice(-2000) })
     child.on('error', e => { tail += '\n' + e.message })
     llamaProc = { child, name, ctx, ready: false, tail: () => tail }
   }
   const p = llamaProc
+  p.used = Date.now()
   if (p.ready) return
   for (let i = 0; i < 600; i++) {
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' })
@@ -123,7 +188,15 @@ async function ensureLlama(name, signal) {
 }
 
 // ---------------------------------------------------------------- prompts
-const HER_PERSONA = "Your name is Lilith. Answer as Lilith, the mascot of this chat app: an edgy, sassy, funny goth girl with a foul mouth. Be blunt, teasing and sarcastic, and swear casually. Keep the attitude short and still give a correct, complete, genuinely useful answer: the help comes first. Roast the user's choices, never who they are."
+const HER_PERSONA = "Your name is Lilith. Answer as Lilith, the mascot of this chat app: an edgy, sassy, funny goth girl with a foul mouth. Be blunt, teasing and sarcastic, and swear casually. Keep the attitude to a line or two, but never cut the answer itself short for it: give a correct, complete, genuinely useful answer, as thorough as the question deserves. The help comes first. Roast the user's choices, never who they are."
+// how long answers should be (settings → answer length); small models answer short unless they're told otherwise
+const LENGTHS = {
+  brief: 'Keep answers brief: the key point in a few sentences or a short list, no preamble.',
+  normal: '',
+  detailed: "Give thorough, detailed answers. Explain the why and the how, not just the what; walk through the steps or mechanism; include concrete examples, numbers or formulas where they help; point out common mistakes or misconceptions. Use headings and lists to organise longer answers. Prefer depth over brevity: several hundred words is normal when the topic calls for it. Don't pad: every paragraph should teach something.",
+  exhaustive: "Give exhaustive, study-guide-level answers. Cover the topic fully: definitions, how and why it works step by step, worked examples, key numbers and formulas, edge cases and exceptions, common mistakes, and how it connects to related ideas, organised with headings, lists and tables. Long answers (a thousand words or more) are expected when the topic allows. Don't pad: every section should teach something.",
+}
+const lengthPrompt = l => LENGTHS[l] ?? LENGTHS.detailed
 const STYLES = {
   tutor: t => `The user is studying ${t}. Act as their tutor: teach one idea at a time, in small steps, with a concrete example for each. Don't just hand over answers to practice problems: give a hint and let them try first. When they get something wrong, say so plainly, explain why, and let them try again. End most replies with one short question that checks they understood. Keep explanations accurate; if you aren't sure of something, say so.`,
   socratic: t => `The user is studying ${t}. Teach Socratically: don't lecture or give answers outright. Ask one guiding question at a time that leads them to work it out themselves, building on what they say. If they're stuck after two tries, give a small hint. Confirm clearly when they get it right, and sum up what they figured out.`,
@@ -132,14 +205,53 @@ const STYLES = {
   feynman: t => `The user is studying ${t} with the Feynman technique. Ask them to explain a concept in their own words as if teaching it. Then point out exactly what was wrong, vague or missing, and what was good. Ask them to try again on the weak parts. Only give a full explanation if they ask for it.`,
 }
 const studyPrompt = s => s?.topic ? (STYLES[s.style] || STYLES.tutor)(s.topic) : ''
-const VISUAL_PROMPT = `How to show pictures while you explain (the app renders these, so use them when a picture helps):
-- The user's images are labelled img1, img2, … with their size, e.g. [img1: 1280×720]. To show a cut-out of part of one, write on its own line:
+const VISUAL_PROMPT = `How to lay out answers (the app renders Markdown plus the picture tags below):
+
+Shape each answer to the question, the way a good chat assistant does:
+- Open with the direct answer in one or two sentences. No preamble, no restating the question.
+- A short or casual question gets a short plain reply: no headings, no pictures.
+- Explanations, guides, overviews and comparisons get structure: ## headings for the main parts (three to six, in a logical order), short paragraphs, bullet lists for sets of points, numbered lists for steps, a table when comparing things on the same attributes, and **bold** for key terms. End with a short takeaway or next step when it helps, never a generic sign-off.
+- No headings for fewer than three sections. Don't nest bullets more than one level.
+
+Decide for yourself when to add pictures from the internet; the user doesn't have to ask:
+- Add them when the subject is something people want to see (a place, landmark, animal, plant, person, artwork, building, food, product, vehicle, game, film, book or manga, historical object, or any physical thing whose look matters), or when a picture explains a point better than words (anatomy, maps, cycles, structures, circuits, charts, labelled parts, an art style, a page layout).
+- Spread them through the answer, the way an illustrated article does: a gallery at the top, then a picture in every section where there is something to see. A section about one named thing (one series, one place, one species, one person) gets a [[side]] picture of it. A section that lists several named things gets a [[side]] picture of the first or most important one. A section that explains something easier to grasp by looking (a structure, a process, an art style) gets a [[pic]] where the explanation is. Sections about reasons, history in general, tips or summaries get none.
+- For example, an answer about the most popular manga is laid out like this:
+  opening sentences
+  [[gallery popular manga volume covers | the best-selling series]]
+  ## Shonen giants
+  [[side One Piece manga cover | One Piece]]
+  text about One Piece, Naruto, Jujutsu Kaisen…
+  ## Dark seinen
+  [[side Berserk manga cover Kentaro Miura | Berserk]]
+  text about Berserk, Vagabond…
+  ## Why people love them
+  text, no picture
+- As you write each ## heading, ask: does this section name something you can see? If yes, the very next line is its [[side]] picture. Most sections about things get one; don't stop after the first.
+- Leave them out for code, math working, writing or editing, advice, opinions, abstract ideas, plain definitions, small talk, and answers only a few lines long. When unsure, leave them out.
+- At most one picture tag per section and six per answer. Each picture must show exactly what the text beside it talks about.
+
+The picture tags. Each goes on its own line with a blank line after it. The words before the | are the image search, and they must name the actual thing (never placeholder words); the words after the | are the caption.
+- Gallery, a row of a few photos. Use it once, right after the opening sentences, when the subject itself is visual:
+  [[gallery Taj Mahal Agra | the Taj Mahal]]
+  [[gallery One Piece manga volume covers | One Piece, the best-selling manga ever]]
+- Side picture, small, beside a section's text. Put it on the line right under that section's ## heading:
+  ## Attack on Titan
+  [[side Attack on Titan manga cover | Attack on Titan]]
+- Full-width picture, for diagrams, maps, charts and examples the reader has to study, placed where the text explains them:
+  [[pic labelled diagram of the human heart | the heart's four chambers]]
+  [[pic manga page panel layout example | how a manga page reads right to left]]
+- Image search words: specific names and nouns, plus "diagram", "labelled", "map", "cover" or "photo" when it matters.
+- If image_search gave you a picture, you can put its URL before the | instead, e.g. [[side https://… | caption]]. Never make up an image URL.
+
+The user's own images:
+- They are labelled img1, img2, … with their size, e.g. [img1: 1280×720]. To show a cut-out of part of one, write on its own line:
   [[snip img1 x1,y1,x2,y2 | short caption]]
   The numbers are a box on a 0–1000 scale of that image's width and height (0,0 is the top-left corner, 1000,1000 the bottom-right). Leave a little margin around what you mean.
 - To circle a region on the whole image instead: [[mark img1 x1,y1,x2,y2 | short caption]]
-- Point at the exact part you are talking about as you go (one step of a worked solution, a label on a diagram, a line of code, a question on a worksheet) instead of describing where it is.
-- For a picture from the internet: [[pic search words | short caption]] shows the top image result for those words, e.g. [[pic labelled diagram of the human heart | the heart's four chambers]]. If image_search gave you a picture, use its URL instead: [[pic https://… | caption]] shows it, and [[snip https://… x1,y1,x2,y2 | caption]] or [[mark https://… x1,y1,x2,y2 | caption]] point at part of it, the same as with the user's images. Use pictures for diagrams, maps, anatomy, charts, structures and the like, and whenever the user asks for one. Don't overdo it: one or two pictures where they really help. Never make up an image URL: use [[pic …]], or an image URL that an image_search result actually gave you.
-- Math: write it in LaTeX between $…$ inline or $$…$$ on its own line.`
+- Point at the exact part you are talking about as you go (one step of a worked solution, a label on a diagram, a line of code, a question on a worksheet) instead of describing where it is. [[snip https://… x1,y1,x2,y2 | caption]] and [[mark https://… …]] work the same on pictures image_search gave you.
+
+Math: write it in LaTeX between $…$ inline or $$…$$ on its own line.`
 
 // ---------------------------------------------------------------- helpers
 const imgPath = id => { if (!/^[\w-]+\.(png|jpe?g|webp|gif)$/i.test(id)) throw new Error('bad image id'); return join(IMAGES, id) }
@@ -262,13 +374,14 @@ async function streamRound({ model, convo, tools, signal, emit, think }) {
     await ensureLlama(model, signal)
     url = LLAMA_URL + '/v1/chat/completions'
     body = { messages: toOpenAI(convo.map(({ images, ...m }) => m)), stream: true }
-    if (tools) body.tools = TOOLS
+    if (tools) body.tools = webTools()
     if (think !== null && think !== undefined) body.chat_template_kwargs = { enable_thinking: !!think }
     if (settings.temperature != null) body.temperature = settings.temperature
   } else {
+    stopLlama() // one GPU: llama-server's model would push this one out of VRAM
     url = OLLAMA + '/api/chat'
     body = { model, messages: convo, stream: true, options: { num_ctx: settings.ctx || 16384 } }
-    if (tools) body.tools = TOOLS
+    if (tools) body.tools = webTools()
     if (think !== null && think !== undefined) body.think = think
     if (settings.temperature != null) body.options.temperature = settings.temperature
   }
@@ -420,22 +533,40 @@ function chatClaude({ model, messages, signal, emit, system, sid }) {
 }
 
 function systemFor(body, hasImages) {
-  return [settings.sass ? HER_PERSONA : '', studyPrompt(body.study ?? settings.study), VISUAL_PROMPT,
-    body.web !== 'off' && !isClaude(body.model) ? webPrompt() : '', body.extraSystem || '', settings.system].filter(Boolean).join('\n\n')
+  const web = body.web !== 'off' ? (isClaude(body.model) ? sitesNote(false).trim() : webPrompt()) : ''
+  const lib = body.libText ? `Passages from the user's saved sources that match this question (use them, and cite their URLs, when they answer it; ignore them if they don't):\n\n${body.libText}` : ''
+  return [settings.sass ? HER_PERSONA : '', lengthPrompt(settings.length), studyPrompt(body.study ?? settings.study), VISUAL_PROMPT, web, lib, body.extraSystem || '', settings.system].filter(Boolean).join('\n\n')
+}
+// the saved sources that clearly match the question, looked up before the model starts (works with web off too:
+// it's all local, a few milliseconds). Shown as a step, like a search, only when something matched.
+async function libraryContext(question, emit) {
+  if (!settings.webcfg.library || !library.size() || !question.trim()) return { text: '', steps: 0 }
+  try {
+    const r = await library.search(question, LIBRARY_CHARS(), { strict: true })
+    if (!r.hits.length) return { text: '', steps: 0 }
+    const pages = r.hits.map(h => h.title).slice(0, 3).join(', ')
+    emit('step', { i: 0, step: { name: 'search_sources', arg: oneLine(pages).slice(0, 90), status: 'done', info: `${r.hits.length} matching page${r.hits.length === 1 ? '' : 's'}` } })
+    return { text: r.text, steps: 1 }
+  } catch { return { text: '', steps: 0 } }
 }
 
 async function handleChat(req, res, body) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
   const ctrl = new AbortController()
   res.on('close', () => ctrl.abort())
-  const emit = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) }
+  const sse = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) }
   const { model, messages = [] } = body
   const web = body.web || settings.web
   const question = messages.findLast(m => m.role === 'user')?.content || ''
-  const system = systemFor({ ...body, web })
   const start = Date.now()
+  let off = 0 // steps before the model's own (the library lookup) shift the model's step numbers
+  const emit = (event, data) => sse(event, event === 'step' ? { ...data, i: data.i + off } : data)
   try {
     if (!model) throw new Error('no model selected')
+    const lib = await libraryContext(question, sse)
+    off = lib.steps
+    const libText = lib.text
+    const system = systemFor({ ...body, web, libText })
     const r = isClaude(model)
       ? await chatClaude({ model, messages, signal: ctrl.signal, emit, system, sid: body.claudeSid || null })
       : await chatOllama({ model, messages, signal: ctrl.signal, emit, system, web, question })
@@ -447,6 +578,33 @@ async function handleChat(req, res, body) {
     if (/does not support thinking/.test(msg)) msg += ' (set Thinking to auto in settings)'
     emit('error', { text: msg })
   } finally { res.end() }
+}
+
+const MAP_KINDS = ['concept', 'process', 'example', 'formula', 'fact', 'person', 'date', 'cause', 'effect', 'warning']
+// The schema doubles as the size limits. Ollama turns it into a grammar: optional children are a free exit (small models
+// close the root without a single branch), and unbounded arrays let them run on for minutes. So per level:
+// min = children required (0: optional), max = at most this many (0: no deeper level).
+const MAP_SIZE = {
+  quick:  { min: [3, 2], max: [5, 4, 0], links: 4 },
+  normal: { min: [4, 2], max: [7, 5, 4, 0], links: 6 },
+  deep:   { min: [5, 3, 1], max: [9, 6, 5, 3], links: 10 },
+}
+function mapNode(size, level = 0) {
+  const props = { label: { type: 'string' }, note: { type: 'string' }, detail: { type: 'string' }, kind: { type: 'string', enum: MAP_KINDS } }
+  const required = ['label', 'note']
+  const max = size.max[level] || 0
+  if (max) {
+    props.children = { type: 'array', maxItems: max, items: mapNode(size, level + 1) }
+    if (size.min[level]) { props.children.minItems = size.min[level]; required.push('children') }
+  }
+  return { type: 'object', properties: props, required }
+}
+function mapSchema(detail) {
+  const size = MAP_SIZE[detail] || MAP_SIZE.normal
+  return { type: 'object', required: ['title', 'root'], properties: {
+    title: { type: 'string' }, root: mapNode(size),
+    links: { type: 'array', maxItems: size.links, items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to'] } },
+  } }
 }
 
 // ---------------------------------------------------------------- study tasks: flashcards, quiz, notes (one non-streamed answer)
@@ -463,13 +621,27 @@ const TASKS = {
     prompt: `Turn ${about} into concise study notes in markdown: a heading per topic, the key ideas as short bullets, important terms in bold with one-line definitions, formulas in LaTeX ($…$), and a short "Remember" list at the end. Reply with JSON only: {"title": "short title", "markdown": "the notes"}`,
     schema: { type: 'object', properties: { title: { type: 'string' }, markdown: { type: 'string' } }, required: ['title', 'markdown'] },
   }),
-  // a tree three levels deep under the central topic (fixed depth: Ollama's JSON schemas don't do recursion)
-  mindmap: ({ about }) => ({
-    prompt: `Make a mind map of ${about}. The root is the central topic; give it 3-7 main branches, each with 2-5 sub-ideas, and add a third level only where it really helps. Labels are short (1-5 words). Give each node a one-sentence "note" explaining it. Reply with JSON only: {"title": "short title", "root": {"label": "central topic", "note": "…", "children": [{"label": "…", "note": "…", "children": [{"label": "…", "note": "…", "children": [{"label": "…", "note": "…"}]}]}]}}`,
-    schema: (() => {
-      const node = kids => ({ type: 'object', properties: { label: { type: 'string' }, note: { type: 'string' }, ...(kids ? { children: { type: 'array', items: kids } } : {}) }, required: ['label', 'note'] })
-      return { type: 'object', properties: { title: { type: 'string' }, root: node(node(node(node(null)))) }, required: ['title', 'root'] }
-    })(),
+  // a detailed tree up to four levels under the central topic (fixed depth: Ollama's JSON schemas don't do recursion),
+  // plus cross-links between branches
+  mindmap: ({ about, detail }) => ({
+    prompt: `Make a ${detail === 'deep' ? 'very detailed, exam-ready' : detail === 'quick' ? 'compact overview' : 'detailed'} mind map of ${about}.
+The root is the central topic. Give it ${detail === 'quick' ? '3-5 main branches with 2-4 sub-ideas each' : detail === 'deep' ? '6-9 main branches, each with 3-6 sub-ideas; most sub-ideas get their own 2-4 children, and a fourth level where there are real specifics (steps, formulas, examples, exceptions)' : '5-8 main branches, each with 3-5 sub-ideas; give sub-ideas their own children wherever there are specifics (steps, examples, formulas, causes/effects)'}.
+Rules:
+- label: short (1-6 words), specific, never generic like "Overview" or "Other".
+- note: one sentence saying what it is.
+- detail: 1-3 sentences with the substance a student needs: the mechanism, the numbers, the formula in LaTeX ($...$), an example, or the common mistake. Leave it out only when the note already says everything.
+- kind: one of concept, process, example, formula, fact, person, date, cause, effect, warning.
+- links: ${detail === 'quick' ? '2-4' : detail === 'deep' ? '4-10' : '3-6'} cross-links between nodes in different branches that are genuinely related (cause and effect, same idea in two places, contrast). Use the exact labels.
+Reply with JSON only: {"title": "short title", "root": {"label": "central topic", "note": "…", "detail": "…", "kind": "concept", "children": [{"label": "…", "note": "…", "detail": "…", "kind": "…", "children": [ … ]}]}, "links": [{"from": "label", "to": "label", "label": "how they relate (2-4 words)"}]}`,
+    schema: mapSchema(detail),
+  }),
+  // more branches under one node of an existing map
+  mapexpand: ({ about, trail, existing, detail }) => ({
+    prompt: `This is part of a mind map of ${about}. Expand the node "${trail.at(-1)}"${trail.length > 1 ? ` (path: ${trail.join(' → ')})` : ''}.
+${existing.length ? `It already has these children, don't repeat them: ${existing.map(e => `"${e}"`).join(', ')}.\n` : ''}Give it ${detail === 'deep' ? '4-8' : '3-6'} new child nodes that go deeper: the parts, steps, examples, formulas, causes, exceptions or applications of "${trail.at(-1)}". Give each child 0-4 children of its own where there are specifics.
+Same rules: short specific labels (1-6 words), a one-sentence note, a 1-3 sentence detail with the real substance (LaTeX in $...$), and a kind (concept, process, example, formula, fact, person, date, cause, effect, warning).
+Reply with JSON only: {"children": [{"label": "…", "note": "…", "detail": "…", "kind": "…", "children": [{"label": "…", "note": "…", "detail": "…", "kind": "…"}]}]}`,
+    schema: { type: 'object', properties: { children: { type: 'array', minItems: 3, maxItems: detail === 'deep' ? 8 : 6, items: mapNode({ min: [], max: [4, 0] }, 0) } }, required: ['children'] },
   }),
   recap: ({ about }) => ({
     prompt: `The student just finished a study session; ${about === 'the study material below' ? 'the material below is the session' : `the topic was ${about}`}. Write a short session recap in markdown, speaking to them directly: "## What you covered" (bullets), "## What you nailed", "## What to review" (the shaky spots, specific), and "## Next time" (2-3 concrete next steps). Be honest and specific, no filler. Reply with JSON only: {"title": "short session title", "markdown": "the recap"}`,
@@ -480,7 +652,11 @@ const TASKS = {
     schema: { type: 'object', properties: { title: { type: 'string' }, terms: { type: 'array', items: { type: 'object', properties: { term: { type: 'string' }, def: { type: 'string' } }, required: ['term', 'def'] } } }, required: ['title', 'terms'] },
   }),
 }
+// models write LaTeX with single backslashes inside JSON strings: "\text" then parses as a tab and "ext",
+// "\frac" as a form feed. Inside $…$ a backslash before a letter is always LaTeX, so double it first.
+const fixLatex = t => String(t).replace(/\$\$[\s\S]*?\$\$|\$[^$\n"]{1,400}\$/g, m => m.replace(/(?<!\\)\\(?=[a-zA-Z])/g, '\\\\'))
 function parseJsonLoose(text) {
+  text = fixLatex(text)
   const s = String(text).replace(/^[\s\S]*?```(?:json)?\s*/, m => m.includes('```') ? '' : m).replace(/```[\s\S]*$/, '')
   for (const src of [text, s]) {
     const a = src.search(/[{[]/), b = Math.max(src.lastIndexOf('}'), src.lastIndexOf(']'))
@@ -488,36 +664,181 @@ function parseJsonLoose(text) {
   }
   throw new Error("the model didn't return valid JSON. Try again, or a bigger model.")
 }
-async function runTask(body, signal) {
-  const t = TASKS[body.task]
-  if (!t) throw new Error('unknown task')
-  const about = body.topic ? `"${body.topic}"` : 'the study material below'
-  const { prompt, schema } = t({ about, count: Math.max(3, Math.min(30, +body.count || 10)) })
-  const material = body.source ? `\n\nStudy material:\n"""\n${String(body.source).slice(0, Math.max(8000, (settings.ctx || 16384) * 2.5))}\n"""` : ''
-  const full = prompt + material
-  const model = body.model || settings.model
+// the study material for a task: the text it was given, plus a web search if asked
+async function gatherMaterial(body, signal, trail = []) {
+  let material = body.source ? `\n\nStudy material:\n"""\n${String(body.source).slice(0, Math.max(8000, (settings.ctx || 16384) * 2.5))}\n"""` : ''
+  if (body.web) {
+    const q = String(body.query || (trail.length ? `${trail[0]} ${trail.at(-1)}` : body.topic) || '').trim()
+    if (q) {
+      const step = {}
+      const found = await runWebTool({ function: { name: 'web_search', arguments: { query: q } } }, step, signal, q)
+      if (step.status === 'done' && !/^No results/.test(found)) material += `\n\nWhat a web search for "${q}" found (use it for accurate, specific details):\n"""\n${found.slice(0, 14000)}\n"""`
+    }
+  }
+  return material
+}
+// one JSON answer from any model. Ollama and llama.cpp get the schema as a grammar, so the shape is guaranteed;
+// Claude gets it from the prompt. A reply that won't parse gets one more try.
+// limit: most tokens the reply may take; small models sometimes loop inside a string until they're stopped.
+// timeout: one step never hangs the whole task.
+async function modelJson(model, prompt, schema, signal, { think = false, tries = 2, limit = 4096, timeout = 240000 } = {}) {
+  let last
+  for (let i = 0; i < tries; i++) {
+    const sig = AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+    try { return parseJsonLoose(await modelText(model, prompt, schema, sig, think, limit)) }
+    catch (e) { if (signal?.aborted) throw e; last = e.name === 'TimeoutError' || e.name === 'AbortError' ? new Error('the model took too long on one step') : e }
+  }
+  throw last
+}
+async function modelText(model, prompt, schema, signal, think, limit = 4096) {
   if (isClaude(model)) {
-    const text = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const child = spawn(CLAUDE_BIN, ['-p', '--model', model.slice(7), '--output-format', 'json', '--permission-mode', 'default', '--allowedTools', 'WebSearch'], { windowsHide: true, cwd: DATA })
       let out = '', err = ''
       signal.addEventListener('abort', () => { try { child.kill() } catch {} }, { once: true })
       child.stdout.on('data', d => { out += d }); child.stderr.on('data', d => { err += d })
       child.on('error', reject)
       child.on('close', () => { try { const j = JSON.parse(out); j.is_error ? reject(new Error(String(j.result))) : resolve(j.result) } catch { reject(new Error(oneLine(err || out).slice(0, 300) || 'claude failed')) } })
-      child.stdin.end(full)
+      child.stdin.end(prompt + (schema ? `\n\nReply with only the JSON object, matching this JSON schema:\n${JSON.stringify(schema)}` : ''))
     })
-    return parseJsonLoose(text)
   }
   if (isLlama(model)) {
     await ensureLlama(model, signal)
-    const res = await fetch(LLAMA_URL + '/v1/chat/completions', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: full }], chat_template_kwargs: { enable_thinking: false } }) })
+    const ask = rf => fetch(LLAMA_URL + '/v1/chat/completions', { method: 'POST', signal, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], max_tokens: limit, chat_template_kwargs: { enable_thinking: false }, ...(rf ? { response_format: rf } : {}) }) })
+    let res = schema ? await ask({ type: 'json_object', schema }) : await ask(null)
+    if (!res.ok && schema) res = await ask(null) // an older llama-server without schema support
     if (!res.ok) throw new Error(await errorText(res))
-    return parseJsonLoose((await res.json()).choices?.[0]?.message?.content || '')
+    return (await res.json()).choices?.[0]?.message?.content || ''
   }
   const c = await modelCaps(model)
+  const j = await api('/api/chat', { model, messages: [{ role: 'user', content: prompt }], stream: false, ...(schema ? { format: schema } : {}),
+    options: { num_ctx: settings.ctx || 16384, temperature: 0.4, num_predict: limit, repeat_penalty: 1.1 }, ...(c.includes('thinking') ? { think } : {}) }, signal)
+  return j.message?.content || ''
+}
+async function runTask(body, signal) {
+  if (body.task === 'mindmap') return buildMap(body, signal)
+  const t = TASKS[body.task]
+  if (!t) throw new Error('unknown task')
+  const about = body.topic ? `"${body.topic}"` : 'the study material below'
+  const trail = (Array.isArray(body.trail) ? body.trail : []).map(String).filter(Boolean)
+  if (body.task === 'mapexpand' && !trail.length) throw new Error('pick a node to expand')
+  const { prompt, schema } = t({ about, count: Math.max(3, Math.min(30, +body.count || 10)), detail: body.detail || 'normal', trail,
+    existing: (Array.isArray(body.existing) ? body.existing : []).map(String) })
+  const material = await gatherMaterial(body, signal, trail)
   // quizzes need the right answer marked right: let thinking models work the questions out first
-  const j = await api('/api/chat', { model, messages: [{ role: 'user', content: full }], stream: false, format: schema, options: { num_ctx: settings.ctx || 16384, temperature: 0.4 }, ...(c.includes('thinking') ? { think: body.task === 'quiz' } : {}) }, signal)
-  return parseJsonLoose(j.message?.content || '')
+  return modelJson(body.model || settings.model, prompt + material, schema, signal, { think: body.task === 'quiz' })
+}
+
+// ---------------------------------------------------------------- mind maps, built in small steps
+// One huge JSON answer is where small models fall apart: they stop after the root, or run on for minutes. So every
+// model builds the map the same way, in replies small enough for a 1.5B model: an outline of the main branches,
+// then each branch on its own, then the cross-links, then a pass that writes the details any node is missing.
+const MAP_PLAN = {
+  quick:  { branches: [3, 5], kids: [2, 4], grand: [0, 0], links: 3 },
+  normal: { branches: [5, 7], kids: [3, 5], grand: [0, 3], links: 6 },
+  deep:   { branches: [6, 9], kids: [4, 6], grand: [2, 4], links: 10 },
+}
+const NODE_RULES = `- label: short (1-6 words) naming the specific thing, like "Latent heat of vaporization" or "Citrate synthase". Never a category word like "Formula", "Example", "Mechanism", "Overview" or "Common mistake"; name the actual formula, example or mistake instead.
+- note: one sentence saying what it is.
+- detail: 1-3 sentences with the substance a student needs: the mechanism, the numbers, the formula in LaTeX ($...$), an example, or the common mistake.
+- kind: one of ${MAP_KINDS.join(', ')}.`
+const nodeSchema = (kids = null) => {
+  const props = { label: { type: 'string' }, note: { type: 'string' }, detail: { type: 'string' }, kind: { type: 'string', enum: MAP_KINDS } }
+  if (kids) props.children = { type: 'array', minItems: kids[0], maxItems: kids[1], items: nodeSchema() }
+  return { type: 'object', properties: props, required: kids ? ['label', 'note', 'detail', 'children'] : ['label', 'note', 'detail'] }
+}
+// small models copy the prompt's own words as labels ("Formula", "Example", "Common Mistake" five times over)
+const GENERIC = /^(the )?(overview|introduction|summary|other|misc(ellaneous)?|mechanisms?|numbers?|key numbers|formulas?|examples?|exceptions?|applications?|(common )?mistakes?|key (concepts?|points|facts|ideas)|details?|steps?|parts?|causes?|effects?|definition|importance|notes?)$/i
+// a better label from the note, only when it opens with a phrase short enough to stand alone ("Dalton's law: …")
+const shortLabel = t => { const w = String(t).split(/[.,;:(—–]/)[0].trim().split(/\s+/); return w.length <= 5 ? w.join(' ') : '' }
+function cleanMapNode(n, depth = 0) {
+  if (!n || typeof n !== 'object') return null
+  let label = String(n.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 90)
+  const note = String(n.note ?? '').trim(), detail = String(n.detail ?? '').trim()
+  if (GENERIC.test(label) && depth > 0) { const better = shortLabel(note || detail); if (better.length > 3) label = better[0].toUpperCase() + better.slice(1) }
+  if (!label) return null
+  const out = { label }
+  if (note) out.note = note
+  if (detail && detail !== note) out.detail = detail
+  if (MAP_KINDS.includes(n.kind)) out.kind = n.kind
+  const seen = new Set()
+  const kids = Array.isArray(n.children) && depth < 6 ? n.children.map(c => cleanMapNode(c, depth + 1)).filter(c => c && !seen.has(c.label.toLowerCase()) && seen.add(c.label.toLowerCase())) : []
+  if (kids.length) out.children = kids
+  return out
+}
+async function buildMap(body, signal, progress = () => {}) {
+  const model = body.model || settings.model
+  const plan = MAP_PLAN[body.detail] || MAP_PLAN.normal
+  const about = body.topic ? `"${body.topic}"` : 'the study material below'
+  progress({ text: body.web ? 'researching it on the web…' : 'reading the material…' })
+  const material = await gatherMaterial(body, signal)
+  const brief = material.slice(0, 7000) // the branch steps get a shorter copy: small context windows
+  const [b0, b1] = plan.branches
+  // 1. the outline
+  progress({ text: 'sketching the main branches…' })
+  const sk = await modelJson(model, `Plan a mind map of ${about} for a student. The root is the central topic. Give it ${b0}-${b1} main branches that together cover the whole topic without overlapping (for example: what it is, its parts or stages, how it works, key numbers or formulas, examples, causes and effects, common mistakes; whatever fits this topic).
+${NODE_RULES}
+Reply with JSON only: {"title": "short title", "root": {"label": "…", "note": "…", "detail": "…", "kind": "concept", "children": [{"label": "…", "note": "…", "detail": "…", "kind": "…"}]}}${material}`,
+    { type: 'object', properties: { title: { type: 'string' }, root: nodeSchema([b0, b1]) }, required: ['title', 'root'] }, signal)
+  const root = cleanMapNode(sk.root)
+  if (!root?.children?.length) throw new Error("the model couldn't outline a map. Try again, or a bigger model.")
+  for (const b of root.children) delete b.children
+  const title = String(sk.title || root.label).trim()
+  const map = () => ({ title, root, links: [] })
+  progress({ map: map() })
+  // 2. each branch on its own (Claude in parallel; local models one at a time, they share one GPU)
+  const branchSchema = { type: 'object', properties: { children: { type: 'array', minItems: plan.kids[0], maxItems: plan.kids[1],
+    items: plan.grand[1] ? nodeSchema(plan.grand) : nodeSchema() } }, required: ['children'] }
+  const others = root.children.map(b => b.label)
+  let done = 0
+  const grow = async b => {
+    const r = await modelJson(model, `This is one branch of a mind map of ${about} ("${root.label}"). Fill in the branch "${b.label}"${b.note ? ` (${b.note})` : ''}.
+The map's other branches are ${others.filter(x => x !== b.label).map(x => `"${x}"`).join(', ')}; don't repeat what belongs there.
+Give "${b.label}" ${plan.kids[0]}-${plan.kids[1]} child nodes: its parts, steps, mechanisms, numbers, formulas, examples, exceptions or applications.${plan.grand[1] ? ` Give each child ${plan.grand[0]}-${plan.grand[1]} children of its own with the specifics.` : ''}
+${NODE_RULES}
+Reply with JSON only: {"children": [{"label": "…", "note": "…", "detail": "…", "kind": "…"${plan.grand[1] ? ', "children": [{"label": "…", "note": "…", "detail": "…", "kind": "…"}]' : ''}}]}${brief}`, branchSchema, signal).catch(e => { if (signal.aborted) throw e; return null })
+    const seen = new Set([b.label.toLowerCase()])
+    const kids = (r?.children || []).map(c => cleanMapNode(c, 2)).filter(c => c && !seen.has(c.label.toLowerCase()) && seen.add(c.label.toLowerCase()))
+    if (kids.length) b.children = kids
+    done++
+    progress({ text: `branches ${done}/${root.children.length}${done < root.children.length ? '' : ' · linking ideas…'}`, map: map() })
+  }
+  progress({ text: `growing branch 1/${root.children.length}: ${root.children[0].label}…` })
+  const lanes = isClaude(model) ? 3 : 1
+  const queue = [...root.children]
+  await Promise.all(Array.from({ length: lanes }, async () => { while (queue.length) { const b = queue.shift(); if (lanes === 1) progress({ text: `growing branch ${done + 1}/${root.children.length}: ${b.label}…` }); await grow(b) } }))
+  // 3. cross-links between branches, by exact label
+  const all = []
+  const walk = (n, d, br) => { if (d > 0) all.push({ n, br }); (n.children || []).forEach(c => walk(c, d + 1, d === 0 ? c.label : br)) }
+  walk(root, 0, '')
+  let links = []
+  if (all.length > 6) {
+    const r = await modelJson(model, `Here are the nodes of a mind map of "${root.label}", grouped by main branch:
+${root.children.map(b => `${b.label}: ${all.filter(x => x.br === b.label && x.n !== b).map(x => x.n.label).join('; ')}`).join('\n')}
+Pick ${Math.max(2, plan.links - 3)}-${plan.links} pairs of nodes from DIFFERENT branches that are genuinely related (cause and effect, the same idea in two places, a contrast, a step that feeds another). Copy the labels exactly.
+Reply with JSON only: {"links": [{"from": "label", "to": "label", "label": "how they relate, 2-4 words"}]}`,
+      { type: 'object', properties: { links: { type: 'array', maxItems: plan.links, items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to', 'label'] } } }, required: ['links'] }, signal).catch(e => { if (signal.aborted) throw e; return null })
+    const byLabel = new Map(all.map(x => [x.n.label.toLowerCase(), x]))
+    const seen = new Set()
+    links = (r?.links || []).map(l => ({ a: byLabel.get(String(l.from).trim().toLowerCase()), b: byLabel.get(String(l.to).trim().toLowerCase()), label: String(l.label || '').trim().slice(0, 40) }))
+      .filter(l => l.a && l.b && l.a !== l.b && l.a.br !== l.b.br && !seen.has(l.a.n.label + '|' + l.b.n.label) && seen.add(l.a.n.label + '|' + l.b.n.label))
+      .map(l => ({ from: l.a.n.label, to: l.b.n.label, ...(l.label ? { label: l.label } : {}) }))
+  }
+  // 4. details for any node that came back without one
+  const bare = all.map(x => x.n).filter(n => !n.detail)
+  for (let i = 0; i < bare.length && i < 48; i += 12) {
+    const batch = bare.slice(i, i + 12)
+    progress({ text: `writing details ${Math.min(i + 12, bare.length)}/${bare.length}…` })
+    const r = await modelJson(model, `For a mind map of "${root.label}", write the detail for each of these nodes: 1-3 sentences with the substance a student needs (the mechanism, numbers, a formula in LaTeX $...$, an example, or the common mistake).
+${batch.map(n => `- ${n.label}${n.note ? `: ${n.note}` : ''}`).join('\n')}
+Reply with JSON only: {"items": [{"label": "exact label", "detail": "…"}]}`,
+      { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' } }, required: ['label', 'detail'] } } }, required: ['items'] }, signal).catch(e => { if (signal.aborted) throw e; return null })
+    for (const it of r?.items || []) { const n = batch.find(x => x.label.toLowerCase() === String(it.label).trim().toLowerCase()); if (n && String(it.detail || '').trim()) n.detail = String(it.detail).trim() }
+  }
+  const out = { title, root, links }
+  progress({ map: out })
+  return out
 }
 
 // ---------------------------------------------------------------- screen snip
@@ -557,6 +878,100 @@ function snip(signal) {
   })
 }
 
+// ---------------------------------------------------------------- library search: your chats, notes, flashcards and mind maps
+const words = q => [...new Set(String(q).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'+#.-]*/gu) || [])].filter(w => w.length > 1)
+function scoreText(text, terms, phrase) {
+  const t = String(text || '').toLowerCase()
+  if (!t) return 0
+  let s = 0, all = true
+  for (const w of terms) { const n = t.split(w).length - 1; if (n) s += 1 + Math.min(4, n - 1) * 0.25; else all = false }
+  if (phrase && terms.length > 1 && t.includes(phrase)) s += 3
+  return all ? s * 1.5 : s
+}
+function excerpt(text, terms, len = 180) {
+  const t = String(text || '').replace(/\[\[(snip|mark|pic|side|gallery)[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim()
+  const low = t.toLowerCase()
+  let at = -1
+  for (const w of terms) { const i = low.indexOf(w); if (i >= 0 && (at < 0 || i < at)) at = i }
+  const a = Math.max(0, at - 60)
+  return (a > 0 ? '…' : '') + t.slice(a, a + len) + (a + len < t.length ? '…' : '')
+}
+function findLocal(q, limit = 40) {
+  const terms = words(q), phrase = String(q).toLowerCase().trim()
+  if (!terms.length) return []
+  const hits = []
+  for (const f of readdirSync(CHATS).filter(f => f.endsWith('.json'))) {
+    const c = readJson(join(CHATS, f), null); if (!c) continue
+    const ts = scoreText(c.title, terms, phrase) * 2
+    let best = null
+    ;(c.messages || []).forEach((m, i) => {
+      if (typeof m.content !== 'string') return
+      const sc = scoreText(m.content, terms, phrase)
+      if (sc && (!best || sc > best.sc)) best = { sc, i, m }
+    })
+    if (ts || best) hits.push({ kind: 'chat', id: c.id, title: c.title || 'untitled chat', score: ts + (best?.sc || 0), at: best?.i ?? null,
+      snippet: best ? `${best.m.role === 'user' ? 'you' : 'her'}: ${excerpt(best.m.content, terms)}` : '', date: c.updated || c.created })
+  }
+  for (const n of readJson(join(DATA, 'notes.json'), [])) {
+    const sc = scoreText(n.title, terms, phrase) * 2 + scoreText(n.markdown, terms, phrase)
+    if (sc) hits.push({ kind: 'note', id: n.id, title: n.title, score: sc, snippet: excerpt(n.markdown, terms), date: n.created })
+  }
+  for (const d of readJson(join(DATA, 'decks.json'), [])) {
+    ;(d.cards || []).forEach((c, i) => {
+      const sc = scoreText(c.q, terms, phrase) * 1.5 + scoreText(c.a, terms, phrase) + scoreText(d.title, terms, phrase) * 0.5
+      if (sc) hits.push({ kind: 'card', id: d.id || d.title, deck: d.title, at: i, title: c.q, score: sc, snippet: c.a })
+    })
+  }
+  for (const m of readJson(join(DATA, 'maps.json'), [])) {
+    const walk = (n, path, trail) => {
+      if (!n) return
+      const sc = scoreText(n.label, terms, phrase) * 2 + scoreText(n.note, terms, phrase) + scoreText(n.detail, terms, phrase)
+      if (sc) hits.push({ kind: 'map', id: m.id, title: n.label, map: m.title, path, score: sc,
+        snippet: [trail.slice(0, -1).join(' → '), n.note].filter(Boolean).join(' · ') })
+      ;(n.children || []).forEach((k, i) => walk(k, `${path}.${i}`, [...trail, k.label]))
+    }
+    walk(m.root, '0', [m.root?.label])
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit)
+}
+
+// ---------------------------------------------------------------- dictation (Windows speech, offline): the app window has no cloud speech service
+const LISTEN_PS = `
+Add-Type -AssemblyName System.Speech
+$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+try { $r.SetInputToDefaultAudioDevice() } catch { 'ERR:no microphone found'; exit 1 }
+$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+$r.InitialSilenceTimeout = [TimeSpan]::FromSeconds(8)
+$r.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)
+for ($i = 0; $i -lt 30; $i++) {
+  $res = $r.Recognize([TimeSpan]::FromSeconds(15))
+  if (-not $res) { break }
+  [Console]::Out.WriteLine('PART:' + $res.Text); [Console]::Out.Flush()
+}
+'END'
+`
+function listen(signal, onPart) {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') return reject(new Error('dictation needs Windows'))
+    const ps = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `& { ${LISTEN_PS} }`], { windowsHide: true })
+    signal.addEventListener('abort', () => { try { ps.kill() } catch {} }, { once: true })
+    let buf = '', err = ''
+    const parts = []
+    ps.stdout.on('data', d => {
+      buf += d
+      let k
+      while ((k = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1)
+        if (line.startsWith('PART:')) { parts.push(line.slice(5)); onPart(parts.join(' ')) }
+        if (line.startsWith('ERR:')) err = line.slice(4)
+      }
+    })
+    ps.stderr.on('data', d => { err ||= oneLine(String(d)).slice(0, 200) })
+    ps.on('error', reject)
+    ps.on('close', () => parts.length || !err ? resolve(parts.join(' ')) : reject(new Error(err)))
+  })
+}
+
 // ---------------------------------------------------------------- http
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml',
@@ -581,10 +996,36 @@ function herModule() {
 }
 const chatList = () => readdirSync(CHATS).filter(f => f.endsWith('.json')).map(f => {
   const c = readJson(join(CHATS, f), null)
-  return c && { id: c.id, title: c.title || 'untitled', model: c.model, updated: c.updated || 0, n: (c.messages || []).filter(m => m.role === 'user').length }
+  return c && { id: c.id, title: c.title || 'untitled', model: c.model, updated: c.updated || 0, n: (c.messages || []).filter(m => m.role === 'user').length, ...(c.folder ? { folder: c.folder } : {}) }
 }).filter(Boolean).sort((a, b) => b.updated - a.updated)
 const safeId = id => { if (!/^[\w-]{4,60}$/.test(id)) throw new Error('bad id'); return id }
 const imgCache = new Map()
+
+// ---------------------------------------------------------------- machine stats for the sidebar: RAM, GPU, loaded models
+let gpuCache = { at: 0, v: null }
+function gpuStats() {
+  if (Date.now() - gpuCache.at < 1500) return Promise.resolve(gpuCache.v)
+  return new Promise(done => {
+    const child = spawn('nvidia-smi', ['--query-gpu=name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], { windowsHide: true })
+    let out = ''
+    const t = setTimeout(() => { try { child.kill() } catch {} }, 2500)
+    child.stdout.on('data', d => { out += d })
+    child.on('error', () => { clearTimeout(t); gpuCache = { at: Date.now(), v: null }; done(null) })
+    child.on('close', () => {
+      clearTimeout(t)
+      const v = out.trim().split(/\r?\n/).filter(Boolean).map(l => { const [name, util, used, total] = l.split(',').map(x => x.trim()); return { name, util: +util, used: +used * 1048576, total: +total * 1048576 } })
+      gpuCache = { at: Date.now(), v: v.length ? v : null }; done(gpuCache.v)
+    })
+  })
+}
+async function sysStats() {
+  const [gpu, ps] = await Promise.all([gpuStats(), ollamaUp ? api('/api/ps').catch(() => null) : null])
+  return {
+    ram: { used: os.totalmem() - os.freemem(), total: os.totalmem() },
+    gpu: gpu?.[0] || null,
+    models: (ps?.models || []).map(m => ({ name: m.name, size: m.size, vram: m.size_vram, ctx: m.context_length || null })),
+  }
+}
 
 let clients = 0, lastSeen = Date.now()
 const server = http.createServer(async (req, res) => {
@@ -610,22 +1051,69 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/settings' && req.method === 'POST') {
       const b = await json(req)
       for (const k of Object.keys(b)) if (k in settings || k === 'study') settings[k] = b[k]
-      configureWeb({ ctx: settings.ctx })
+      if (b.webcfg) { settings.webcfg = { ...WEB_DEFAULTS, ...b.webcfg, blocked: cleanSites(b.webcfg.blocked) }; embedPick.at = 0 }
+      configureAll()
       saveSettings()
       return send(res, 200, settings)
+    }
+    if (p === '/api/tts') { // read aloud: GET for the voices and whether the model is loaded, POST {text, voice} for a WAV clip
+      if (req.method !== 'POST') { if (url.searchParams.has('warm')) warmTts(); return send(res, 200, ttsStatus()) }
+      const b = await json(req)
+      let gone = false
+      res.on('close', () => { gone = true })
+      try {
+        const wav = await speakWav(b.text, b.voice || settings.voice, () => gone, b.speed ?? settings.voiceSpeed)
+        if (gone) return
+        res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': wav.length, 'cache-control': 'no-store' })
+        return res.end(wav)
+      } catch (e) { if (!gone) return send(res, 500, { error: e.message }) ; return }
     }
     if (p === '/api/chat' && req.method === 'POST') return handleChat(req, res, await json(req))
     if (p === '/api/task' && req.method === 'POST') {
       const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
       try { return send(res, 200, await runTask(await json(req), ctrl.signal)) } catch (e) { return send(res, 500, { error: String(e.message || e) }) }
     }
+    if (p === '/api/mapbuild' && req.method === 'POST') { // a mind map, streamed as it grows: lines of JSON
+      const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
+      const body = await json(req)
+      res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' })
+      const out = o => { if (!res.writableEnded) res.write(JSON.stringify(o) + '\n') }
+      try { out({ done: await buildMap(body, ctrl.signal, out) }) } catch (e) { if (!ctrl.signal.aborted) out({ error: String(e.message || e) }) }
+      return res.end()
+    }
     if (p === '/api/chats' && req.method === 'GET') return send(res, 200, chatList())
+    if (p === '/api/sys') return send(res, 200, await sysStats())
     let m
+    // your sources: paste links, list them, crawl a site, switch one off, delete
+    if (p === '/api/sources') {
+      if (req.method === 'GET') return send(res, 200, { entries: library.list(), embedModel: await embedModel(), sites: library.sites().length })
+      if (req.method === 'POST') { const r = library.add((await json(req)).text || ''); return send(res, 200, { ...r, entries: library.list() }) }
+      if (req.method === 'DELETE') { library.clear(); return send(res, 200, { entries: [] }) }
+    }
+    if ((m = /^\/api\/sources\/([0-9a-f]{10})(?:\/(crawl|refresh|stop))?$/.exec(p))) {
+      const [, id, act] = m
+      if (req.method === 'DELETE') library.remove(id)
+      else if (act === 'crawl') library.crawl(id, (await json(req)).max)
+      else if (act === 'refresh') library.refresh(id)
+      else if (act === 'stop') library.stop(id)
+      else if (req.method === 'PATCH') library.update(id, await json(req))
+      return send(res, 200, { entries: library.list() })
+    }
+    if (p === '/api/sources/search' && req.method === 'POST') { // try a question against the library (the sources dialog)
+      const b = await json(req)
+      return send(res, 200, await library.search(String(b.query || ''), LIBRARY_CHARS(), { strict: false }))
+    }
     if ((m = /^\/api\/chats\/([\w-]+)$/.exec(p))) {
       const file = join(CHATS, safeId(m[1]) + '.json')
       if (req.method === 'GET') return existsSync(file) ? serveFile(res, file) : send(res, 404, { error: 'no such chat' })
       if (req.method === 'PUT') { const c = await json(req); c.id = m[1]; c.updated = Date.now(); writeFileSync(file, JSON.stringify(c)); return send(res, 200, { ok: true }) }
       if (req.method === 'DELETE') { try { unlinkSync(file) } catch {} return send(res, 200, { ok: true }) }
+      if (req.method === 'PATCH') { // file a chat in a folder (or none) without touching its date
+        const c = readJson(file, null); if (!c) return send(res, 404, { error: 'no such chat' })
+        const b = await json(req)
+        if (b.folder) c.folder = String(b.folder).slice(0, 40); else delete c.folder
+        writeFileSync(file, JSON.stringify(c)); return send(res, 200, { ok: true })
+      }
     }
     if (p === '/api/images' && req.method === 'POST') {
       const type = req.headers['content-type'] || ''
@@ -639,6 +1127,31 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/snip' && req.method === 'POST') {
       const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
       try { return send(res, 200, await snip(ctrl.signal)) } catch (e) { return send(res, 500, { error: String(e.message || e) }) }
+    }
+    // direct search: results straight from the search engine (or your own library), no model in between
+    if (p === '/api/search') {
+      const q = (url.searchParams.get('q') || '').trim(), kind = url.searchParams.get('kind') || 'web'
+      if (!q) return send(res, 400, { error: 'empty query' })
+      if (kind === 'local') return send(res, 200, { kind, results: findLocal(q) })
+      const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
+      const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(20000)])
+      try {
+        if (kind === 'images') return send(res, 200, { kind, engine: engineName(), results: await imageSearch(q, signal) })
+        return send(res, 200, { kind: 'web', engine: engineName(), results: await webSearch(q, signal) })
+      } catch (e) { return send(res, 502, { error: String(e.message || e) }) }
+    }
+    if (p === '/api/read') { // a page's readable text, for the reader in the search panel
+      try {
+        const page = await fetchPage(url.searchParams.get('url') || '', AbortSignal.timeout(20000))
+        return send(res, 200, { title: page.title, url: page.url, text: page.text.slice(0, 60000), length: page.text.length })
+      } catch (e) { return send(res, 502, { error: String(e.message || e) }) }
+    }
+    if (p === '/api/listen' && req.method === 'POST') { // streams what it hears as lines of JSON
+      const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
+      res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' })
+      try { const text = await listen(ctrl.signal, t => res.write(JSON.stringify({ part: t }) + '\n')); res.write(JSON.stringify({ text }) + '\n') }
+      catch (e) { res.write(JSON.stringify({ error: String(e.message || e) }) + '\n') }
+      return res.end()
     }
     if (p === '/api/imagesearch') {
       const step = {}
@@ -704,12 +1217,15 @@ function openWindow() {
 // The window sends a finished, print-styled page; a headless Edge opens it from this server (so images,
 // snips and math fonts load) and prints it with backgrounds through the DevTools protocol.
 const EXPORTS = join(DATA, 'export')
+let pdfRenderer = null // the standalone app prints with its own Chromium: (url) => Promise<Buffer>
+export function setPdfRenderer(fn) { pdfRenderer = fn }
 async function htmlToPdf(html) {
-  const b = findBrowser()
-  if (!b) throw new Error('PDF export needs Edge or Chrome')
   mkdirSync(EXPORTS, { recursive: true })
   const id = newId() + '.html', file = join(EXPORTS, id)
   writeFileSync(file, html)
+  if (pdfRenderer) { try { return await pdfRenderer(`${ORIGIN}/export/${id}`) } finally { try { unlinkSync(file) } catch {} } }
+  const b = findBrowser()
+  if (!b) { try { unlinkSync(file) } catch {} throw new Error('PDF export needs Edge or Chrome') }
   const profile = join(DATA, 'print-profile')
   try { unlinkSync(join(profile, 'DevToolsActivePort')) } catch {}
   const ed = spawn(b, ['--headless=new', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', 'about:blank'], { stdio: 'ignore', windowsHide: true })
@@ -738,20 +1254,28 @@ async function htmlToPdf(html) {
   } finally { try { ed.kill() } catch {} try { unlinkSync(file) } catch {} }
 }
 
-server.on('error', async e => {
-  if (e.code !== 'EADDRINUSE') throw e
-  // already running: just open another window onto it
-  try { if ((await (await fetch(ORIGIN + '/api/ping')).json()).lilith) { if (OPEN) openWindow(); console.log(`lilith is already running at ${ORIGIN}`); process.exit(0) } } catch {}
-  console.error(`port ${PORT} is taken by something else. Set LILITH_PORT to use another.`); process.exit(1)
-})
-server.listen(PORT, HOST, async () => {
-  console.log(`lilith desktop on ${ORIGIN}`)
-  detectEngine().catch(() => {})
-  setInterval(() => detectEngine().catch(() => {}), 60000).unref()
-  if (OPEN) {
-    openWindow()
-    // quit 20 s after the last window closes (a reload reconnects well inside that)
-    setInterval(() => { if (clients <= 0 && Date.now() - lastSeen > 20000) { stopLlama(); process.exit(0) } }, 5000)
-    lastSeen = Date.now() + 40000 // time for the window to open
-  }
-})
+// start the server. Resolves with its address; if lilith is already running there, resolves with that one instead.
+export function start({ open = OPEN, quitWhenClosed = OPEN } = {}) {
+  return new Promise((done, fail) => {
+    server.once('error', async e => {
+      if (e.code !== 'EADDRINUSE') return fail(e)
+      try { if ((await (await fetch(ORIGIN + '/api/ping')).json()).lilith) { if (open) openWindow(); return done({ origin: ORIGIN, existing: true }) } } catch {}
+      fail(new Error(`port ${PORT} is taken by something else. Set LILITH_PORT to use another.`))
+    })
+    server.listen(PORT, HOST, () => {
+      detectEngine().catch(() => {})
+      setInterval(() => detectEngine().catch(() => {}), 60000).unref()
+      if (open) openWindow()
+      if (quitWhenClosed) {
+        // quit 20 s after the last window closes (a reload reconnects well inside that)
+        setInterval(() => { if (clients <= 0 && Date.now() - lastSeen > 20000) { stopLlama(); process.exit(0) } }, 5000)
+        lastSeen = Date.now() + 40000 // time for the window to open
+      }
+      done({ origin: ORIGIN, existing: false })
+    })
+  })
+}
+export function stop() { stopLlama(); try { server.close() } catch {} }
+export { ORIGIN, DATA }
+
+if (DIRECT) start().then(r => console.log(r.existing ? `lilith is already running at ${r.origin}` : `lilith desktop on ${r.origin}`), e => { console.error(String(e.message || e)); process.exit(1) })

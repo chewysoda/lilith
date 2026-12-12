@@ -501,7 +501,7 @@ async function refreshOllama(first = false) {
     if (first || wasOffline) {
       note(`connected to ollama v${info.ollama} at ${OLLAMA} · ${info.models.length} models · /help for commands`)
       say(cfg.model ? sass(HER.hello(shortModel(cfg.model)), `hi~ i'm running ${shortModel(cfg.model)} for you ♡`) : sass(HER.noModels, 'no models yet… try `ollama pull qwen3:8b`'))
-      if (first && existsSync(SESSION_FILE) && !msgs.some(m => m.role === 'user')) note('/resume brings back your last chat')
+      if (first && cfg.lastChat && existsSync(chatFile(cfg.lastChat)) && !msgs.some(m => m.role === 'user')) note('/resume brings back your last chat')
     }
   } catch {
     if (!info.offline || first) {
@@ -570,7 +570,12 @@ const LLAMA = { server: '', port: 8091, args: [], models: [], ...(cfg.llama || {
 try { Object.assign(LLAMA, JSON.parse(readFileSync(join(HERE, 'llama.json'), 'utf8'))) } catch {}
 const LLAMA_URL = `http://127.0.0.1:${LLAMA.port}`
 const LLAMA_MODELS = (LLAMA.models || []).filter(m => m?.name && m.path).map(m => ({
-  name: `llama:${m.name}`, llama: m, size: (() => { try { return statSync(m.path).size } catch { return 0 } })(),
+  name: `llama:${m.name}`, llama: m, size: (() => {
+    try {
+      const s = statSync(m.path) // a Hugging Face model is a folder: count its weight files
+      return s.isDirectory() ? readdirSync(m.path).filter(f => f.endsWith('.safetensors')).reduce((n, f) => n + statSync(join(m.path, f)).size, 0) : s.size
+    } catch { return 0 }
+  })(),
   details: { family: 'llama.cpp', parameter_size: m.params || '?', quantization_level: m.quant || 'gguf' },
 }))
 const isLlama = n => typeof n === 'string' && n.startsWith('llama:')
@@ -591,13 +596,15 @@ async function ensureLlama(name, signal) {
     if (llamaProc.ready) return
   } else {
     stopLlama()
-    if (!LLAMA.server || !existsSync(LLAMA.server)) throw new Error(`llama-server not found at ${LLAMA.server || '(config.json llama.server is empty)'}`)
+    // a model can bring its own server ("cmd": [exe, ...args], e.g. hf-server.py for Hugging Face models)
+    const [exe, ...pre] = m.llama.cmd?.length ? m.llama.cmd : [LLAMA.server]
+    if (!exe || (!m.llama.cmd && !existsSync(exe))) throw new Error(`llama-server not found at ${exe || '(config.json llama.server is empty)'}`)
     if (!existsSync(m.llama.path)) throw new Error(`model file not found: ${m.llama.path}`)
     // free the VRAM ollama is holding first
     await refreshPs()
     for (const p of info.ps) { try { await api('/api/generate', { model: p.name, keep_alive: 0 }) } catch {} }
-    const args = ['-m', m.llama.path, '--host', '127.0.0.1', '--port', String(LLAMA.port), '-c', String(ctx), '-ngl', '99', '--jinja', ...(LLAMA.args || []), ...(m.llama.args || [])]
-    const child = spawn(LLAMA.server, args, { cwd: dirname(LLAMA.server), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+    const args = [...pre, '-m', m.llama.path, '--host', '127.0.0.1', '--port', String(LLAMA.port), '-c', String(ctx), '-ngl', '99', '--jinja', ...(m.llama.cmd ? [] : LLAMA.args || []), ...(m.llama.args || [])]
+    const child = spawn(exe, args, { cwd: dirname(exe), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
     let tail = ''
     child.stderr.on('data', d => { tail = (tail + d).slice(-2000) })
     child.on('error', e => { tail += '\n' + e.message })
@@ -1770,7 +1777,7 @@ async function send(text, opts = {}) {
   for (const a of attach.filter(a => a.error)) note(`couldn't attach ${a.name}: ${a.error}`, true)
   const files = attach.filter(a => !a.error)
   if (files.some(a => a.kind === 'image') && !(await modelCaps(cfg.model)).includes('vision'))
-    note(`${shortModel(cfg.model)} can't see images, so they'll be skipped. try a vision model (gemma4, qwen2.5vl, llava).`, true)
+    note(`${shortModel(cfg.model)} can't see images, so they'll be skipped. try a vision model (qwen4, gemma4, qwen2.5vl).`, true)
   // `!command` output since your last message goes to the model with this one, like Claude Code's bash mode
   const shellCtx = shellContext()
   msgs.push({ role: 'user', content: text, time: Date.now(), opts, ...(files.length ? { attach: files } : {}), ...(shellCtx ? { shellCtx } : {}) })
