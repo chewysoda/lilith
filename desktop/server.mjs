@@ -1031,9 +1031,15 @@ let clients = 0, lastSeen = Date.now()
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, ORIGIN)
   const p = url.pathname
-  // only this machine's window: refuse other sites' pages calling the api
+  // only this machine's window, or your own devices through `tailscale serve` (which proxies https://<pc>.<tailnet>.ts.net
+  // to this port). The Host check stops DNS rebinding: a web page whose domain is pointed at 127.0.0.1 sends its own Host,
+  // and browsers leave Origin off plain GETs, so the Origin check alone let such a page read your chats.
+  const host = String(req.headers.host || '').toLowerCase()
+  // <pc>.<tailnet>.ts.net, or the bare MagicDNS name <pc> (a rebinding page always has a public, dotted domain)
+  const tailnet = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host) || /^[a-z0-9-]+$/.test(host)
+  if (!(host === `127.0.0.1:${PORT}` || host === `localhost:${PORT}` || tailnet)) return send(res, 403, { error: 'forbidden' })
   const origin = req.headers.origin
-  if (origin && origin !== ORIGIN && origin !== `http://localhost:${PORT}`) return send(res, 403, { error: 'forbidden' })
+  if (origin && origin !== ORIGIN && origin !== `http://localhost:${PORT}` && !(tailnet && (origin === `https://${host}` || origin === `http://${host}`))) return send(res, 403, { error: 'forbidden' })
   try {
     if (p === '/api/ping') return send(res, 200, { lilith: true })
     if (p === '/api/alive') { // the window holds this open; the app quits a little after the last one closes
@@ -1254,6 +1260,22 @@ async function htmlToPdf(html) {
   } finally { try { ed.kill() } catch {} try { unlinkSync(file) } catch {} }
 }
 
+// everything lilith uses, started together when the server comes up rather than one by one on first use:
+// Ollama, SearXNG (via detectEngine, which starts Docker and the container), the chosen chat model, and the voice
+async function warmUp() {
+  let models = await listModels() // starts Ollama if it isn't answering
+  if (!ollamaUp) {
+    for (let i = 0; i < 40 && !ollamaUp; i++) { await new Promise(r => setTimeout(r, 1500)); try { await api('/api/tags'); ollamaUp = true } catch {} }
+    if (ollamaUp) models = await listModels() // now with Ollama's models in it
+  }
+  // the model the window will pick (the same rule as /api/state)
+  const pick = models.find(m => m.name === settings.model) || models.find(m => m.kind === 'ollama')
+  const name = pick?.name || '', kind = pick?.kind || ''
+  if (kind === 'ollama' && ollamaUp) await api('/api/generate', { model: name, prompt: '' }).catch(() => {}) // loads it into memory
+  else if (kind === 'llama') await ensureLlama(name).catch(() => {})
+  if (settings.voice !== 'system') warmTts()
+}
+
 // start the server. Resolves with its address; if lilith is already running there, resolves with that one instead.
 export function start({ open = OPEN, quitWhenClosed = OPEN } = {}) {
   return new Promise((done, fail) => {
@@ -1265,6 +1287,7 @@ export function start({ open = OPEN, quitWhenClosed = OPEN } = {}) {
     server.listen(PORT, HOST, () => {
       detectEngine().catch(() => {})
       setInterval(() => detectEngine().catch(() => {}), 60000).unref()
+      if (!process.env.LILITH_NO_WARM) warmUp().catch(() => {}) // LILITH_NO_WARM=1: tests, or to keep memory free
       if (open) openWindow()
       if (quitWhenClosed) {
         // quit 20 s after the last window closes (a reload reconnects well inside that)

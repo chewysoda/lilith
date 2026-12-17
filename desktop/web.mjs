@@ -272,8 +272,12 @@ async function detectEngine() {
 // --restart unless-stopped, so it comes up with Docker and the 30 s check switches over to it.
 let dockerLaunched = false
 function startDocker(base) {
-  if (dockerLaunched || SNAPSHOT || process.platform !== 'win32') return
+  if (SNAPSHOT || process.platform !== 'win32') return
   if (!/^(127\.0\.0\.1|localhost)$/.test(new URL(base).hostname)) return
+  // the container itself, on every failed check: `--restart unless-stopped` doesn't bring back one that was stopped
+  // by hand, and this fails harmlessly while Docker is still starting (or if there's no searxng container)
+  try { const c = spawn('docker', ['start', 'searxng'], { stdio: 'ignore', windowsHide: true }); c.on('error', () => {}) } catch {}
+  if (dockerLaunched) return
   const exe = [join(process.env.LOCALAPPDATA || '', 'Programs', 'DockerDesktop', 'Docker Desktop.exe'),
     join(process.env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'Docker Desktop.exe')].find(p => existsSync(p))
   if (!exe) return

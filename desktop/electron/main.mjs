@@ -22,9 +22,12 @@ function findHome() {
 }
 
 // its own port: never attach to a browser-mode server (`node desktop/server.mjs`) that may be running older code
-process.env.LILITH_PORT ||= '7478'
-if (process.env.LILITH_PROFILE) app.setPath('userData', process.env.LILITH_PROFILE) // tests: a separate profile and instance lock
-app.setAppUserModelId('lilith.desktop')
+// 7476, not 7478: lilith-chat (the phone app's desktop side) serves the phone on 7478 and its own window on 7479
+process.env.LILITH_PORT ||= '7476'
+// its own profile, instance lock and taskbar entry: lilith-chat's app is also called "lilith", and sharing one lock made
+// whichever opened second hand over to the first and quit
+app.setPath('userData', process.env.LILITH_PROFILE || join(app.getPath('appData'), 'lilith-mascot')) // LILITH_PROFILE: tests
+app.setAppUserModelId('lilith.mascot')
 if (!app.requestSingleInstanceLock()) app.quit()
 
 let win = null, srv = null, origin = ''

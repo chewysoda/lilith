@@ -110,6 +110,13 @@ function parseBox(s) {
 // web pictures the model points at: their size once loaded, so a snip of one can be laid out
 const webSize = new Map() // proxied url -> { w, h } | 'loading' | 'bad'
 const proxied = u => '/api/proxy?u=' + encodeURIComponent(u)
+// "look up": the exact words, searched in your own web browser. No model, no rewriting, no ranking in between.
+// (In the standalone app, links that leave lilith open in the default browser.)
+function browserSearch(q) {
+  q = String(q || '').replace(/\s+/g, ' ').trim()
+  if (!q) return
+  window.open('https://www.google.com/search?q=' + encodeURIComponent(q.slice(0, 1000)), '_blank', 'noopener')
+}
 // small models copy the example's placeholder ("search words") instead of naming the thing: search the caption then
 const PLACEHOLDER = /^(search[ _-]?(words|terms|query)|query|keywords?|words|image|picture|photo|\.\.\.|…)$/i
 const searchFor = (q, caption) => { q = q.trim(); return !q || PLACEHOLDER.test(q) ? (caption || '').trim() || 'photo' : q }
@@ -972,7 +979,7 @@ selMenu.onclick = e => {
   selMenu.hidden = true; getSelection().removeAllRanges()
   const q = `"${selText}"`
   if (k === 'card') return addCardFromSelection(selText)
-  if (k === 'search') return openSearch(selText.slice(0, 200), 'web')
+  if (k === 'search') return browserSearch(selText)
   if (gen) return toast('still answering. esc stops it')
   send({
     simpler: `Explain this part more simply, like I've never seen it before:\n\n> ${selText}`,
@@ -1931,7 +1938,7 @@ function showNodePanel() {
       <button data-mv="explain" class="primary" title="Enter">explain</button>
       <button data-mv="quiz">quiz me</button>
       <button data-mv="expand" title="E: more branches under this one, written by the model">${mv.busyMap === mv.map && mv.busy === mv.sel ? 'growing…' : '✺ expand'}</button>
-      <button data-mv="search" title="search the web for this">${icon('search')} look up</button>
+      <button data-mv="search" title="search your web browser for exactly this">${icon('search')} look up</button>
       <button data-mv="add" title="Tab: add a branch under this one">+ branch</button>
       <button data-mv="rename" title="F2 or double-click">rename</button>
       ${mv.sel !== '0' ? '<button data-mv="del" class="danger" title="Delete">delete</button>' : ''}
@@ -1948,7 +1955,7 @@ async function nodeAction(act, path = mv.sel) {
     return send(`Ask me one question that checks I understand "${trail.at(-1)}" (part of ${trail[0]}). Wait for my answer, then tell me how I did.`)
   }
   if (act === 'expand') return expandNode(path)
-  if (act === 'search') return openSearch(plainLabel(n.label), 'web') // exactly what's written on the node, nothing added
+  if (act === 'search') return browserSearch(plainLabel(n.label)) // exactly what's written on the node, nothing added
   if (act === 'add') return addChild(path)
   if (act === 'rename') return editInline(path)
   if (act === 'del') return deleteNode(path)
