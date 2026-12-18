@@ -1,0 +1,801 @@
+[
+ {
+  "id": "game-01",
+  "field": "game_design",
+  "text": "when you get hit you get a moment where nothing can hurt you, and the screen kind of pauses for a sec when you land a hit, and enemies feel unfair",
+  "expect": [
+   "game.invincibility-frames",
+   "game.hit-stop",
+   "game.telegraphing"
+  ],
+  "must_not": [],
+  "tags": [
+   "spec-example"
+  ]
+ },
+ {
+  "id": "game-02",
+  "field": "game_design",
+  "text": "make hits feel heavier, like both guys freeze for a split second on impact",
+  "expect": [
+   "game.hit-stop"
+  ],
+  "must_not": [
+   "game.hitstun"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-03",
+  "field": "game_design",
+  "text": "after the enemy gets hit it should be stuck and not able to attack back for a bit so i can combo",
+  "expect": [
+   "game.hitstun"
+  ],
+  "must_not": [
+   "game.hit-stop"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-04",
+  "field": "game_design",
+  "text": "my sword hits enemies that are clearly out of reach, the attack area is too big",
+  "expect": [
+   "game.hitbox"
+  ],
+  "must_not": [
+   "game.hurtbox"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-05",
+  "field": "game_design",
+  "text": "enemies hit my character when the attack visibly missed his body, the area where he can get hit is too big",
+  "expect": [
+   "game.hurtbox"
+  ],
+  "must_not": [
+   "game.hitbox"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-06",
+  "field": "game_design",
+  "text": "players say they pressed jump right at the edge but fell off anyway",
+  "expect": [
+   "game.coyote-time"
+  ],
+  "must_not": [
+   "game.input-buffering"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-07",
+  "field": "game_design",
+  "text": "if i press jump just before i land it gets ignored, feels unresponsive",
+  "expect": [
+   "game.input-buffering"
+  ],
+  "must_not": [
+   "game.coyote-time"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-08",
+  "field": "game_design",
+  "text": "the explosion doesnt feel big enough, shake the camera",
+  "expect": [
+   "game.screen-shake"
+  ],
+  "must_not": [
+   "game.hit-stop"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-09",
+  "field": "game_design",
+  "text": "add particles, sounds and little bounces so collecting coins feels satisfying",
+  "expect": [
+   "game.juice"
+  ],
+  "must_not": [
+   "game.game-feel"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-10",
+  "field": "game_design",
+  "text": "the movement feels floaty and unresponsive in my hands",
+  "expect": [
+   "game.game-feel"
+  ],
+  "must_not": [
+   "game.juice"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-11",
+  "field": "game_design",
+  "text": "the boss slams with no warning, players cant see it coming",
+  "expect": [
+   "game.telegraphing"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "game-12",
+  "field": "game_design",
+  "text": "my character moves faster on my friends 144hz monitor",
+  "expect": [
+   "game.delta-time"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "game-13",
+  "field": "game_design",
+  "text": "the game should get easier automatically if the player keeps dying",
+  "expect": [
+   "game.dynamic-difficulty"
+  ],
+  "must_not": [
+   "game.difficulty-curve"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-14",
+  "field": "game_design",
+  "text": "level 4 is way harder than level 3, smooth out how hard it gets over the levels",
+  "expect": [
+   "game.difficulty-curve"
+  ],
+  "must_not": [
+   "game.dynamic-difficulty"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "game-15",
+  "field": "game_design",
+  "text": "write the story for my main character's backstory",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "game-16",
+  "field": "game_design",
+  "text": "what colour palette should the main menu use",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "game-17",
+  "field": "game_design",
+  "text": "help me pick a name for my studio",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "code-01",
+  "field": "code",
+  "text": "the app freezes when it loads all the songs, make it load stuff in the background and not all at once",
+  "expect": [
+   "code.main-thread",
+   "code.async",
+   "code.lazy-loading"
+  ],
+  "must_not": [],
+  "tags": [
+   "spec-example"
+  ]
+ },
+ {
+  "id": "code-02",
+  "field": "code",
+  "text": "the search box sends a request on every keystroke, only search after i stop typing",
+  "expect": [
+   "code.debounce"
+  ],
+  "must_not": [
+   "code.throttle"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-03",
+  "field": "code",
+  "text": "the scroll handler runs hundreds of times a second, let it run at most every 100ms while scrolling",
+  "expect": [
+   "code.throttle"
+  ],
+  "must_not": [
+   "code.debounce"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-04",
+  "field": "code",
+  "text": "the same expensive calculation runs again with the same inputs, remember the result",
+  "expect": [
+   "code.memoization"
+  ],
+  "must_not": [
+   "code.cache"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-05",
+  "field": "code",
+  "text": "we fetch the same api response over and over from the network, keep a copy for a few minutes",
+  "expect": [
+   "code.cache"
+  ],
+  "must_not": [
+   "code.memoization"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-06",
+  "field": "code",
+  "text": "a table with 10000 rows makes the page super laggy to scroll",
+  "expect": [
+   "code.list-virtualization"
+  ],
+  "must_not": [
+   "code.pagination"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-07",
+  "field": "code",
+  "text": "the api sends back all 50000 results at once, get them in chunks",
+  "expect": [
+   "code.pagination"
+  ],
+  "must_not": [
+   "code.list-virtualization"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-08",
+  "field": "code",
+  "text": "sometimes the older save overwrites the newer one, depends on which finishes first",
+  "expect": [
+   "code.race-condition"
+  ],
+  "must_not": [
+   "code.deadlock"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-09",
+  "field": "code",
+  "text": "two threads are stuck waiting for each other forever and the app hangs",
+  "expect": [
+   "code.deadlock"
+  ],
+  "must_not": [
+   "code.race-condition"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "code-10",
+  "field": "code",
+  "text": "ram usage keeps going up the longer the app runs",
+  "expect": [
+   "code.memory-leak"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "code-11",
+  "field": "code",
+  "text": "if the payment request is retried it charges the customer twice",
+  "expect": [
+   "code.idempotent"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "code-12",
+  "field": "code",
+  "text": "resizing images blocks the page, move the heavy work to a background thread",
+  "expect": [
+   "code.web-worker"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "code-13",
+  "field": "code",
+  "text": "what should i name my github repo",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "code-14",
+  "field": "code",
+  "text": "write a cover letter for a backend internship",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "code-15",
+  "field": "code",
+  "text": "which laptop is better for coding",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "ui_u-01",
+  "field": "ui_ux",
+  "text": "the settings page is too crowded, people cant find stuff, make the important things stand out and hide the rest until needed",
+  "expect": [
+   "ui.visual-hierarchy",
+   "ui.progressive-disclosure",
+   "ui.information-architecture"
+  ],
+  "must_not": [],
+  "tags": [
+   "spec-example"
+  ]
+ },
+ {
+  "id": "ui_u-02",
+  "field": "ui_ux",
+  "text": "show only the basic options and put the advanced settings behind a link",
+  "expect": [
+   "ui.progressive-disclosure"
+  ],
+  "must_not": [
+   "ui.staged-disclosure"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-03",
+  "field": "ui_ux",
+  "text": "split the long signup form into a step by step flow",
+  "expect": [
+   "ui.staged-disclosure"
+  ],
+  "must_not": [
+   "ui.progressive-disclosure"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-04",
+  "field": "ui_ux",
+  "text": "the labels look like they belong to the wrong field, the spacing is confusing",
+  "expect": [
+   "ui.proximity"
+  ],
+  "must_not": [
+   "ui.visual-hierarchy"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-05",
+  "field": "ui_ux",
+  "text": "the toolbar has 30 buttons and people take forever to decide which one",
+  "expect": [
+   "ui.hicks-law"
+  ],
+  "must_not": [
+   "ui.fitts-law"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-06",
+  "field": "ui_ux",
+  "text": "the save button is tiny and far from where people type, hard to click",
+  "expect": [
+   "ui.fitts-law"
+  ],
+  "must_not": [
+   "ui.hicks-law"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-07",
+  "field": "ui_ux",
+  "text": "the page is blank for a few seconds while results load, show gray boxes",
+  "expect": [
+   "ui.skeleton-screen"
+  ],
+  "must_not": [
+   "ui.empty-state"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-08",
+  "field": "ui_ux",
+  "text": "what should the projects page show when the user hasnt made any projects yet",
+  "expect": [
+   "ui.empty-state"
+  ],
+  "must_not": [
+   "ui.skeleton-screen"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-09",
+  "field": "ui_ux",
+  "text": "the delete confirmation should block everything until they choose",
+  "expect": [
+   "ui.modal-dialog"
+  ],
+  "must_not": [
+   "ui.nonmodal-dialog"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-10",
+  "field": "ui_ux",
+  "text": "the find panel should let people keep editing the page while it is open",
+  "expect": [
+   "ui.nonmodal-dialog"
+  ],
+  "must_not": [
+   "ui.modal-dialog"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "ui_u-11",
+  "field": "ui_ux",
+  "text": "grey text on the dark background is hard to read",
+  "expect": [
+   "ui.contrast-minimum"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "ui_u-12",
+  "field": "ui_ux",
+  "text": "the cards dont look clickable at all",
+  "expect": [
+   "ui.signifier"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "ui_u-13",
+  "field": "ui_ux",
+  "text": "the dashboard is overwhelming, too much to think about at once",
+  "expect": [
+   "ui.cognitive-load"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "ui_u-14",
+  "field": "ui_ux",
+  "text": "which font pairs well with inter",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "ui_u-15",
+  "field": "ui_ux",
+  "text": "write release notes for version 2",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "ui_u-16",
+  "field": "ui_ux",
+  "text": "how much should i charge for a logo",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "engi-01",
+  "field": "engineering",
+  "text": "check if the bracket will bend too much or break when the motor shakes it",
+  "expect": [
+   "eng.deflection",
+   "eng.harmonic-response",
+   "eng.resonance"
+  ],
+  "must_not": [],
+  "tags": [
+   "spec-example"
+  ]
+ },
+ {
+  "id": "engi-02",
+  "field": "engineering",
+  "text": "will my aluminium bracket bend permanently under a 500 N load",
+  "expect": [
+   "eng.yield-strength"
+  ],
+  "must_not": [
+   "eng.fatigue"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-03",
+  "field": "engineering",
+  "text": "the shaft cracked after a few months of spinning, even though the load is small",
+  "expect": [
+   "eng.fatigue"
+  ],
+  "must_not": [
+   "eng.yield-strength"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-04",
+  "field": "engineering",
+  "text": "how far will the shelf sag in the middle with books on it",
+  "expect": [
+   "eng.deflection"
+  ],
+  "must_not": [
+   "eng.buckling"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-05",
+  "field": "engineering",
+  "text": "the thin column suddenly collapsed sideways when we pushed down on it",
+  "expect": [
+   "eng.buckling"
+  ],
+  "must_not": [
+   "eng.deflection"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-06",
+  "field": "engineering",
+  "text": "find the frequencies this plate likes to vibrate at on its own",
+  "expect": [
+   "eng.modal-analysis",
+   "eng.natural-frequency"
+  ],
+  "must_not": [
+   "eng.harmonic-response"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-07",
+  "field": "engineering",
+  "text": "the motor runs at 50 hz, how much will the mount shake and how stressed will it get",
+  "expect": [
+   "eng.harmonic-response"
+  ],
+  "must_not": [
+   "eng.modal-analysis"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-08",
+  "field": "engineering",
+  "text": "the fan buzzes really loud at one particular speed",
+  "expect": [
+   "eng.resonance"
+  ],
+  "must_not": [
+   "eng.natural-frequency"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-09",
+  "field": "engineering",
+  "text": "the peak stress keeps going up every time i make the mesh finer",
+  "expect": [
+   "eng.mesh-convergence"
+  ],
+  "must_not": [
+   "eng.stress-concentration"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-10",
+  "field": "engineering",
+  "text": "stress is really high right at the sharp inside corner",
+  "expect": [
+   "eng.stress-concentration"
+  ],
+  "must_not": [
+   "eng.mesh-convergence"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-11",
+  "field": "engineering",
+  "text": "how much margin do i have before it fails",
+  "expect": [
+   "eng.factor-of-safety"
+  ],
+  "must_not": [],
+  "tags": []
+ },
+ {
+  "id": "engi-12",
+  "field": "engineering",
+  "text": "where should i fix the part in the simulation, it is bolted at four holes",
+  "expect": [
+   "eng.boundary-conditions"
+  ],
+  "must_not": [
+   "eng.loads"
+  ],
+  "tags": [
+   "near-twin"
+  ]
+ },
+ {
+  "id": "engi-13",
+  "field": "engineering",
+  "text": "what citation style should my thesis use",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "engi-14",
+  "field": "engineering",
+  "text": "draft an email to my professor about the deadline",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ },
+ {
+  "id": "engi-15",
+  "field": "engineering",
+  "text": "summarise this lecture on thermodynamics history",
+  "expect": [],
+  "must_not": [],
+  "tags": [
+   "no-match"
+  ]
+ }
+]

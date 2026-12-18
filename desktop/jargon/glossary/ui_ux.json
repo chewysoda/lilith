@@ -1,0 +1,538 @@
+[
+ {
+  "id": "ui.progressive-disclosure",
+  "field": "ui_ux",
+  "term": "Progressive disclosure",
+  "subfield": "information design",
+  "aliases": [
+   "show advanced options later",
+   "hide advanced settings",
+   "show more on demand",
+   "advanced section",
+   "reveal details when needed",
+   "show the basics first",
+   "hide the rest until needed"
+  ],
+  "plain": "Show the basic options first and put advanced or rare ones one step away.",
+  "technical": "Deferring advanced or rarely used features to a secondary screen or layer, so most users only see the core features.",
+  "use_when": "A screen is crowded and most people only need a few of the options.",
+  "not_when": "You mean guiding people through steps in order (staged disclosure) or loading data later for speed (that is lazy loading in code).",
+  "example": "Use progressive disclosure: show 4 core settings and put the rest under Advanced.",
+  "applies_to": "Settings, forms, dashboards, tools.",
+  "related": [
+   "ui.staged-disclosure",
+   "ui.cognitive-load",
+   "ui.visual-hierarchy"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.staged-disclosure",
+    "difference": "Progressive disclosure hides rare options behind a layer; staged disclosure walks the user through steps in order."
+   }
+  ],
+  "source_title": "Progressive Disclosure (Nielsen Norman Group)",
+  "source_url": "https://www.nngroup.com/articles/progressive-disclosure/",
+  "source_note": "Progressive disclosure defers advanced or rarely used features to a secondary screen; more than two levels usually hurts usability.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.staged-disclosure",
+  "field": "ui_ux",
+  "term": "Staged disclosure",
+  "subfield": "information design",
+  "aliases": [
+   "wizard",
+   "step by step flow",
+   "multi-step form",
+   "one step at a time",
+   "setup wizard",
+   "guided steps"
+  ],
+  "plain": "Walk people through a task in a fixed order of steps, one screen at a time.",
+  "technical": "A linear sequence of steps, as in a wizard, where each step shows part of the task.",
+  "use_when": "The task has a clear order and the steps do not depend on going back and forth.",
+  "not_when": "People need to switch between steps often, or you only want to hide rarely used options (progressive disclosure).",
+  "example": "Turn the 20-field signup into a 3-step wizard.",
+  "applies_to": "Onboarding, setup, checkout.",
+  "related": [
+   "ui.progressive-disclosure"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.progressive-disclosure",
+    "difference": "Staged disclosure is a sequence of steps; progressive disclosure is core features first with advanced ones tucked away."
+   }
+  ],
+  "source_title": "Progressive Disclosure (Nielsen Norman Group)",
+  "source_url": "https://www.nngroup.com/articles/progressive-disclosure/",
+  "source_note": "Staged disclosure is linear, like a wizard; it is problematic when steps are interdependent.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.visual-hierarchy",
+  "field": "ui_ux",
+  "term": "Visual hierarchy",
+  "subfield": "visual design",
+  "aliases": [
+   "hierarchy",
+   "what to look at first",
+   "make the important thing stand out",
+   "order of importance on the page",
+   "everything looks the same importance",
+   "emphasis"
+  ],
+  "plain": "Arrange the page so the eye sees the most important things first.",
+  "technical": "Organizing design elements so the eye takes them in by intended importance, using contrast, color, scale and grouping.",
+  "use_when": "Everything on screen competes for attention and the main action is hard to find.",
+  "not_when": "You mean only how items are grouped by spacing (that is proximity) or how content is organized and named (information architecture).",
+  "example": "Fix the visual hierarchy: make the Save button the only filled button.",
+  "applies_to": "Layouts, landing pages, dashboards.",
+  "related": [
+   "ui.proximity",
+   "ui.contrast-minimum"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.proximity",
+    "difference": "Visual hierarchy is the overall order of importance; proximity is one tool for it, grouping by closeness."
+   }
+  ],
+  "source_title": "Visual Hierarchy in UX: Definition (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/visual-hierarchy-ux-definition/",
+  "source_note": "Organization of design elements so the eye consumes each in the order of intended importance; tools are color and contrast, scale, grouping.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.proximity",
+  "field": "ui_ux",
+  "term": "Proximity",
+  "subfield": "visual design",
+  "aliases": [
+   "gestalt proximity",
+   "law of proximity",
+   "group related things together",
+   "spacing shows what belongs together",
+   "things close together look related",
+   "grouping by spacing"
+  ],
+  "plain": "Things placed close together look like they belong together.",
+  "technical": "The Gestalt principle that items close together are perceived as part of the same group, sharing function or traits.",
+  "use_when": "Labels sit equally far from two fields, or groups of controls blur together.",
+  "not_when": "You mean the overall order of importance on the page (that is visual hierarchy).",
+  "example": "Tighten the spacing between each label and its field, and add space between groups.",
+  "applies_to": "Forms, cards, layout.",
+  "related": [
+   "ui.visual-hierarchy"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.visual-hierarchy",
+    "difference": "Proximity is grouping by distance; visual hierarchy is the overall order of attention."
+   }
+  ],
+  "source_title": "Proximity Principle in Visual Design (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/gestalt-proximity/",
+  "source_note": "Items close together are likely to be perceived as part of the same group.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.information-architecture",
+  "field": "ui_ux",
+  "term": "Information architecture",
+  "subfield": "structure",
+  "aliases": [
+   "ia",
+   "site structure",
+   "how content is organized",
+   "content structure",
+   "menu structure",
+   "where things live in the app",
+   "sitemap and labels"
+  ],
+  "plain": "How the content and features are organized and named underneath the screens.",
+  "technical": "The underlying organization, structure and naming of content and functionality; it informs the UI but is not the UI itself.",
+  "use_when": "People cannot find things because of how content is grouped or named.",
+  "not_when": "You mean the visible menus, tabs and breadcrumbs themselves (that is navigation).",
+  "example": "Rework the information architecture so settings live in one place.",
+  "applies_to": "Apps with many sections, docs, websites.",
+  "related": [
+   "ui.navigation"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.navigation",
+    "difference": "Information architecture is the hidden structure; navigation is the visible UI built on it."
+   }
+  ],
+  "source_title": "The Difference Between Information Architecture and Navigation (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/ia-vs-navigation/",
+  "source_note": "IA is the information backbone: content and functionality and the organization and naming that relate them.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.navigation",
+  "field": "ui_ux",
+  "term": "Navigation",
+  "subfield": "structure",
+  "aliases": [
+   "nav",
+   "menus and tabs",
+   "navbar",
+   "breadcrumbs",
+   "sidebar menu",
+   "how people move between pages"
+  ],
+  "plain": "The visible menus, tabs, breadcrumbs and links people use to move around.",
+  "technical": "A collection of UI components that help users find information and functionality, such as global navigation, breadcrumbs and filters.",
+  "use_when": "You are designing the menus or tabs people click to move around.",
+  "not_when": "The real problem is how content is grouped and named (that is information architecture).",
+  "example": "Add breadcrumbs to the project pages.",
+  "applies_to": "Websites, apps.",
+  "related": [
+   "ui.information-architecture"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.information-architecture",
+    "difference": "Navigation is what you see and click; information architecture is the structure underneath."
+   }
+  ],
+  "source_title": "The Difference Between Information Architecture and Navigation (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/ia-vs-navigation/",
+  "source_note": "Navigation is a collection of UI components that helps users find information and functionality.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.cognitive-load",
+  "field": "ui_ux",
+  "term": "Cognitive load",
+  "subfield": "usability",
+  "aliases": [
+   "mental load",
+   "too much to think about",
+   "overwhelming screen",
+   "mental effort",
+   "brain overload",
+   "too many things at once"
+  ],
+  "plain": "How much thinking it takes to use the interface.",
+  "technical": "The amount of mental resources required to operate a system.",
+  "use_when": "Users feel overwhelmed or make mistakes because there is too much to process.",
+  "not_when": "You mean specifically that more choices slow decisions (Hick's law) or that small far targets are slow to hit (Fitts's law).",
+  "example": "Reduce cognitive load by removing the duplicate filters.",
+  "applies_to": "Any interface.",
+  "related": [
+   "ui.hicks-law",
+   "ui.progressive-disclosure"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Minimize Cognitive Load to Maximize Usability (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/minimize-cognitive-load/",
+  "source_note": "The amount of mental resources that is required to operate the system.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.hicks-law",
+  "field": "ui_ux",
+  "term": "Hick's law",
+  "subfield": "usability",
+  "aliases": [
+   "hick-hyman law",
+   "hicks law",
+   "too many choices",
+   "more options slower decisions",
+   "choice overload",
+   "long menu is slow"
+  ],
+  "plain": "The more choices you show, the longer people take to decide.",
+  "technical": "Also called the Hick-Hyman law: decision time grows with the number of choices presented.",
+  "use_when": "A menu or screen offers too many options at once.",
+  "not_when": "The problem is that buttons are small or far away (Fitts's law).",
+  "example": "Apply Hick's law: cut the toolbar to the 6 most used actions.",
+  "applies_to": "Menus, toolbars, pricing pages.",
+  "related": [
+   "ui.fitts-law",
+   "ui.cognitive-load"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.fitts-law",
+    "difference": "Hick's law is about the number of choices; Fitts's law is about the size and distance of a target."
+   }
+  ],
+  "source_title": "Hick's Law: Designing Long Menu Lists (NN/g video)",
+  "source_url": "https://www.nngroup.com/videos/hicks-law-long-menus/",
+  "source_note": "The more choices you present to your users, the longer it takes them to reach a decision.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.fitts-law",
+  "field": "ui_ux",
+  "term": "Fitts's law",
+  "subfield": "usability",
+  "aliases": [
+   "fitts law",
+   "fitt's law",
+   "bigger buttons are easier to hit",
+   "button too small",
+   "target too far",
+   "hard to click"
+  ],
+  "plain": "Big and close targets are quicker to hit than small and far ones.",
+  "technical": "The time to move to a target depends on its size and its distance.",
+  "use_when": "Important buttons are small, or far from where the pointer usually is.",
+  "not_when": "The issue is too many options to choose from (Hick's law).",
+  "example": "Use Fitts's law: make the primary button larger and put it next to the input.",
+  "applies_to": "Buttons, toolbars, touch and mouse targets.",
+  "related": [
+   "ui.hicks-law",
+   "ui.target-size"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.hicks-law",
+    "difference": "Fitts's law is about reaching a target; Hick's law is about choosing among many."
+   }
+  ],
+  "source_title": "Fitts's Law and Its Applications in UX (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/fitts-law/",
+  "source_note": "The time to move to a target depends on how big it is and how far away it is.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.target-size",
+  "field": "ui_ux",
+  "term": "Target size (minimum)",
+  "subfield": "accessibility",
+  "aliases": [
+   "minimum target size",
+   "tap target size",
+   "click target too small",
+   "wcag 2.5.8",
+   "24 by 24 pixels",
+   "touch target"
+  ],
+  "plain": "Clickable things should be at least 24 by 24 CSS pixels, unless an exception applies.",
+  "technical": "WCAG 2.2 success criterion 2.5.8 (AA): pointer targets are at least 24 by 24 CSS pixels, with exceptions such as spacing and inline targets.",
+  "use_when": "You need an accessibility rule for how small a control can be.",
+  "not_when": "You mean the general idea that bigger closer targets are faster (Fitts's law).",
+  "example": "Make every icon button meet the 24 by 24 CSS pixel target size.",
+  "applies_to": "Accessibility audits, icon buttons.",
+  "related": [
+   "ui.fitts-law"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.fitts-law",
+    "difference": "Target size is a fixed accessibility minimum; Fitts's law is a general rule about speed."
+   }
+  ],
+  "source_title": "Understanding SC 2.5.8 Target Size (Minimum), WCAG 2.2 (W3C)",
+  "source_url": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html",
+  "source_note": "The size of the target for pointer inputs is at least 24 by 24 CSS pixels, except when (spacing, equivalent, inline, user agent, essential).",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.contrast-minimum",
+  "field": "ui_ux",
+  "term": "Contrast (minimum)",
+  "subfield": "accessibility",
+  "aliases": [
+   "color contrast",
+   "text contrast",
+   "contrast ratio",
+   "wcag contrast",
+   "4.5 to 1",
+   "text hard to read on background",
+   "wcag 1.4.3"
+  ],
+  "plain": "Text needs enough contrast against its background, at least 4.5 to 1 for normal text.",
+  "technical": "WCAG 2.2 success criterion 1.4.3 (AA): text and images of text have a contrast ratio of at least 4.5:1, with exceptions for large text, incidental text and logos.",
+  "use_when": "Text is hard to read or you need to pass an accessibility check.",
+  "not_when": "You mean using emphasis to order the page (that is visual hierarchy).",
+  "example": "Raise the gray body text to meet 4.5:1 contrast.",
+  "applies_to": "Accessibility, theming, dark mode.",
+  "related": [
+   "ui.visual-hierarchy"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Understanding SC 1.4.3 Contrast (Minimum), WCAG 2.2 (W3C)",
+  "source_url": "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html",
+  "source_note": "The visual presentation of text and images of text has a contrast ratio of at least 4.5:1 (exceptions: large text, incidental, logotypes).",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.skeleton-screen",
+  "field": "ui_ux",
+  "term": "Skeleton screen",
+  "subfield": "feedback",
+  "aliases": [
+   "skeleton loader",
+   "skeleton loading",
+   "placeholder while loading",
+   "gray boxes while loading",
+   "loading placeholder",
+   "content placeholder"
+  ],
+  "plain": "While a page loads, show gray outlines of the layout instead of a blank screen.",
+  "technical": "A loading pattern that shows a wireframe-like placeholder of the page layout; suited to full-page loads under about 10 seconds.",
+  "use_when": "A page or panel takes a few seconds to load and looks broken while empty.",
+  "not_when": "There is simply no content yet (that is an empty state), or the wait is long and needs a progress bar.",
+  "example": "Show a skeleton screen of the card list while results load.",
+  "applies_to": "Lists, feeds, dashboards.",
+  "related": [
+   "ui.empty-state"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.empty-state",
+    "difference": "A skeleton screen means content is coming; an empty state means there is no content to show."
+   }
+  ],
+  "source_title": "Skeleton Screens 101 (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/skeleton-screens/",
+  "source_note": "A design pattern used to indicate that a page is loading; use for waits under 10 seconds.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.empty-state",
+  "field": "ui_ux",
+  "term": "Empty state",
+  "subfield": "feedback",
+  "aliases": [
+   "nothing here yet screen",
+   "blank screen with no data",
+   "no results screen",
+   "first run empty screen",
+   "zero state",
+   "no items yet"
+  ],
+  "plain": "What a panel shows when there is no content yet or it cannot be shown.",
+  "technical": "Containers, screens or panels for which content does not yet exist or cannot be displayed.",
+  "use_when": "A list or dashboard can be empty and you need to design what it shows.",
+  "not_when": "Content is on its way and you want to show loading (that is a skeleton screen).",
+  "example": "Design the empty state for the projects page with a button to create the first one.",
+  "applies_to": "Lists, search results, first-time use.",
+  "related": [
+   "ui.skeleton-screen"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.skeleton-screen",
+    "difference": "An empty state has no content to show; a skeleton screen is a placeholder while content loads."
+   }
+  ],
+  "source_title": "Designing Empty States in Complex Applications (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/empty-state-interface-design/",
+  "source_note": "Containers, screens, or panels for which content does not yet exist or otherwise cannot be displayed.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.modal-dialog",
+  "field": "ui_ux",
+  "term": "Modal dialog",
+  "subfield": "components",
+  "aliases": [
+   "modal",
+   "popup that blocks the page",
+   "overlay dialog",
+   "lightbox",
+   "blocking popup",
+   "dialog you must close first"
+  ],
+  "plain": "A popup on top of the page that blocks everything else until you deal with it.",
+  "technical": "A dialog over the main content that moves the system into a special mode and disables the main content until the user interacts with it.",
+  "use_when": "You need the user to answer or confirm something before going on.",
+  "not_when": "The user should keep working while the panel is open (that is a nonmodal dialog).",
+  "example": "Use a modal dialog only for the delete confirmation.",
+  "applies_to": "Confirmations, critical choices.",
+  "related": [
+   "ui.nonmodal-dialog"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.nonmodal-dialog",
+    "difference": "A modal blocks the page until answered; a nonmodal dialog leaves the page usable."
+   }
+  ],
+  "source_title": "Modal and Nonmodal Dialogs (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/modal-nonmodal-dialog/",
+  "source_note": "A dialog that appears on top of the main content and disables it until the user explicitly interacts with the modal.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.nonmodal-dialog",
+  "field": "ui_ux",
+  "term": "Nonmodal dialog",
+  "subfield": "components",
+  "aliases": [
+   "modeless dialog",
+   "non-modal",
+   "side panel that does not block",
+   "floating panel",
+   "popup that lets you keep working",
+   "non blocking dialog"
+  ],
+  "plain": "A panel or popup that leaves the rest of the page usable.",
+  "technical": "A dialog or window that does not disable the main content; the rest of the interface keeps working.",
+  "use_when": "People need to look at or edit the page while the panel is open.",
+  "not_when": "You must stop the user until they decide something (that is a modal dialog).",
+  "example": "Make the find-and-replace box a nonmodal dialog.",
+  "applies_to": "Tool panels, inspectors, chat widgets.",
+  "related": [
+   "ui.modal-dialog"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "ui.modal-dialog",
+    "difference": "A nonmodal dialog leaves the page usable; a modal blocks it until answered."
+   }
+  ],
+  "source_title": "Modal and Nonmodal Dialogs (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/modal-nonmodal-dialog/",
+  "source_note": "Nonmodal (or modeless) dialogs and windows do not disable the main content.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "ui.signifier",
+  "field": "ui_ux",
+  "term": "Signifier",
+  "subfield": "interaction",
+  "aliases": [
+   "perceived affordance",
+   "visual cue",
+   "looks clickable",
+   "hint that it can be clicked",
+   "flat button doesnt look clickable",
+   "clickability cue"
+  ],
+  "plain": "A visible cue that tells people what they can do with something, like a button that looks pressable.",
+  "technical": "A perceptible cue that hints at how an object can be used; Don Norman first called these perceived affordances, later signifiers.",
+  "use_when": "People do not realize something is clickable or draggable.",
+  "not_when": "You mean what you want the element to do, rather than how it looks (that is the action itself, not a cue).",
+  "example": "Add signifiers to the cards: a hover state and a chevron so they look clickable.",
+  "applies_to": "Buttons, links, flat design.",
+  "related": [],
+  "not_to_confuse_with": [],
+  "source_title": "Beyond Blue Links: Making Clickable Elements Recognizable (NN/g)",
+  "source_url": "https://www.nngroup.com/articles/clickable-elements/",
+  "source_note": "Physically perceptible cues that hint at the use of an object, called perceived affordances or, more recently, signifiers.",
+  "verified": false,
+  "verified_on": null
+ }
+]

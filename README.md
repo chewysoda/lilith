@@ -36,9 +36,10 @@ A terminal chat app for your local Ollama models. Your Claude Code mascot lives 
 11. [The mascot](#the-mascot)
 12. [Settings file](#settings-file)
 13. [Desktop app](#desktop-app)
-14. [Files in this folder](#files-in-this-folder)
-15. [Troubleshooting](#troubleshooting)
-16. [Privacy](#privacy)
+14. [Jargon translator](#jargon-translator)
+15. [Files in this folder](#files-in-this-folder)
+16. [Troubleshooting](#troubleshooting)
+17. [Privacy](#privacy)
 
 ---
 
@@ -532,6 +533,8 @@ The same lilith in her own window, built for studying. It's a **standalone app**
 
 The packaged `Lilith.exe` is a thin shell: `resources\app\home.json` points back at this folder, so edits to `desktop\` show up on the next start without rebuilding. First-time setup after cloning: `npm install`, then `npm run build:app`. Keys a browser would have still work: **F5** reload, **Ctrl ±/0** zoom, **F11** full screen, **Ctrl+Shift+I** dev tools; right-click gives spelling fixes, cut, copy and paste.
 
+**Jargon translator** (**Ctrl+J**): plain words in, a precise prompt with the right technical terms out. See [Jargon translator](#jargon-translator).
+
 **Search, directly** (**Ctrl+K**, or *search* in the top bar). Results come straight from the search engine with no model in between:
 
 - **web**: results with their snippets. **read here** opens the page's text inside the app; **ask about it** attaches the page to a message and asks your question about it; **map it** turns the page into a mind map; **open** sends it to your browser. The reader has the same moves, plus flashcards and notes from the page.
@@ -589,6 +592,65 @@ Its chats, images, decks, notes and settings live in `desktop\data\` (not in git
 
 ---
 
+## Jargon translator
+
+**Ctrl+J** in the desktop app (or **translate** in the top bar). You describe what you want in plain words, and it gives back a precise prompt that uses the right technical terms for that field, with a plain meaning and a source for every term it used. It's for asking a model (lilith, Claude, anything) for something when you don't know the words experts use. Desktop and laptop only.
+
+> *"when the hit lands everything should freeze for a split second so it feels heavy"* → **Hit-stop** (game design), and a prompt with Role, Context, Task, Constraints, Output format, Done when and Assumptions.
+
+Four fields for now: **game design**, **code**, **UI/UX** and **engineering** (FEA, stress, vibration). **auto** guesses the field and asks when it can't tell.
+
+### Setting it up
+
+```
+ollama pull qwen3.5:4b         # picks the terms and writes the task paragraph (about 3.4 GB)
+ollama pull nomic-embed-text   # optional: matches by meaning, not only by words (about 0.3 GB)
+```
+
+Both together fit in 8 GB of VRAM with room to spare. `qwen3.5:9b` (about 6.6 GB) works too and is picked after the 4b if you have it, but with the embedding model and the chat model also loaded it's tight on 8 GB and Ollama may spill part of it to the CPU, which is slower. Choose the model in the translator's **model** list; **auto** takes `qwen3.5:4b`, then `qwen3.5:9b`, then your chat model. It works with no model at all (Ollama off): terms then come only from words you typed directly, and the task paragraph is your own wording.
+
+### Using it
+
+- Type, then **translate** (**Ctrl+Enter**). It asks **one question at a time** when it needs to: which field, which of two close terms you meant, or one missing detail (your engine, your stack, the material). Answer with a click, a number key or by typing; **Skip** turns it into a stated assumption instead.
+- **Terms** lists every term it used: the plain meaning, which of your words it came from, why it picked it, and a link to the source. **swap to …** replaces a term with its near-twin (hit-stop ↔ hitstun, debounce ↔ throttle, von Mises stress ↔ yield strength), **×** drops it.
+- **copy** or **use in chat** (puts the prompt in the message box).
+- **my defaults**: things that are always true for a field (engine, stack, platform, material, solver), so it stops asking.
+- **history**: earlier prompts, searchable. It lives in `desktop\data\jargon\history.json` (last 300).
+- **technical text → plain words** does the reverse: paste a doc or a reply and every glossary term in it is explained, and words the glossary doesn't know are listed for you to look up.
+
+### How it works, and why it shouldn't make things up
+
+1. **Spelling** is fixed only towards words the glossary knows (`hitstpo` → `hitstop`), and the fixes are shown.
+2. **Search** within the chosen field only: alias matching, BM25 word ranking and (with `nomic-embed-text`) meaning, merged with reciprocal rank fusion. Up to 20 candidates. If none of them is a strong enough match, it says so and keeps your words.
+3. **The model picks** from those candidates only. Its answer is forced into a JSON schema whose term ids are a list of the candidates, so it can't name a term that isn't in the glossary. The code then checks it again: unknown ids are dropped, and a quote that isn't in your text is thrown away.
+4. **Close calls** (the model says it's unsure, or a listed near-twin scores almost as high) become a question rather than a guess.
+5. **The prompt is assembled by code.** The model writes only the Task paragraph; definitions, context, constraints and assumptions come from the glossary, your answers and your defaults.
+6. **A last check** marks in red any technical-looking word or number in the Task paragraph that isn't in your request, your answers or the chosen glossary entries.
+
+So the risk that's left is the model writing a vague or slightly off Task paragraph, and step 6 points at it. The definitions themselves can only be as right as the glossary.
+
+### The glossary
+
+`desktop\jargon\glossary\*.json`, one file per field, 60 entries. Each has the term, aliases (how people say it in plain words), a plain and a technical definition, **use when** / **not when** notes, **often confused with** (near-twins with the one-line difference), an example, a source link and a short note of what the source says. Sources are mostly NN/g, W3C WCAG, MDN, Wikipedia, Ansys and Autodesk help, Unity docs and game-design writing such as Game Developer and GDQuest.
+
+**Every entry is marked `"verified": false`**: they were written from those sources but nobody has checked them by hand yet, and the translator shows them as *unchecked*. Open the source, check the entry, then set `"verified": true` and `"verified_on": "YYYY-MM-DD"`. To add a term, copy an entry, then run `node desktop\jargon\cli.mjs --lint` to check the file.
+
+`desktop\jargon\terms\` holds longer term lists, one Markdown file per field (about 540 terms in all), collected from Wikipedia, MDN and UX Design Institute glossaries. They are reference only: the translator doesn't load them, and every entry is unchecked. Promote a term by writing it as a full glossary entry.
+
+### Tests and the test set
+
+```
+node --test desktop/jargon/test/*.test.mjs              # 22 unit tests, model mocked
+node desktop/jargon/eval/run.mjs                        # 63-case test set, search only (no model needed)
+node desktop/jargon/eval/run.mjs --model qwen3.5:4b     # the whole pipeline with your model
+node desktop/jargon/cli.mjs "the button should only fire once even if they spam click it" --ask
+node desktop/jargon/cli.mjs --reverse "add debounce and lazy loading to the list"
+```
+
+The test set (`desktop\jargon\eval\cases.json`) has about 15 cases per field, including near-twin cases (*must pick this, must not pick that*) and requests that shouldn't match anything. Each run is saved in `desktop\data\jargon\eval-runs\` and compared with the last one, with 95% intervals, because with 60-odd cases one case moves a score by 1 to 2 points. With a model it also writes `faithfulness.csv`, for you to mark by hand whether each Task paragraph says what you asked. The thresholds were tuned on this same small set, so treat the numbers as a starting point and add your own real requests as cases.
+
+---
+
 ## Files in this folder
 
 | File | What it is |
@@ -606,6 +668,7 @@ Its chats, images, decks, notes and settings live in `desktop\data\` (not in git
 | `package.json` | Marks the folder as an ES module project |
 | `desktop\` | The desktop app (see [Desktop app](#desktop-app)) |
 | `LilithApp.exe` | Opens the desktop app with no console window: the standalone build if there is one (built from `launcher\LilithApp.cs`) |
+| `desktop\jargon\` | The jargon translator (see [Jargon translator](#jargon-translator)): glossary, search, prompt builder, tests and test set |
 | `desktop\electron\` | The standalone app's shell: `main.mjs` (window, PDF printing, downloads), `preload.cjs`, `build.mjs` (packages `dist\Lilith-win32-x64\`) |
 | `dist\` | The built app (not in git) |
 | `README.md` | This file |
