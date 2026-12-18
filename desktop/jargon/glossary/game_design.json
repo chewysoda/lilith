@@ -1,0 +1,518 @@
+[
+ {
+  "id": "game.hit-stop",
+  "field": "game_design",
+  "term": "Hit-stop",
+  "subfield": "combat feel",
+  "aliases": [
+   "hitstop",
+   "hit stop",
+   "hitfreeze",
+   "hit freeze",
+   "freeze frame on hit",
+   "pause on impact",
+   "freeze when a hit lands",
+   "hit lag"
+  ],
+  "plain": "Both fighters freeze for a split second when a hit lands, so the hit feels heavy.",
+  "technical": "A very short pause of the attacker and the target at the moment of impact, used to stress the power of the hit.",
+  "use_when": "You want hits to feel heavier or punchier at the moment of contact.",
+  "not_when": "You mean the victim being unable to act after the hit (that is hitstun), or the camera moving (that is screen shake).",
+  "example": "Add 4 to 6 frames of hit-stop on heavy attacks only.",
+  "applies_to": "Melee combat, action and fighting games.",
+  "related": [
+   "game.hitstun",
+   "game.screen-shake",
+   "game.game-feel"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.hitstun",
+    "difference": "Hit-stop freezes both sides at impact; hitstun is the time the target cannot act afterwards."
+   },
+   {
+    "id": "game.screen-shake",
+    "difference": "Hit-stop pauses the characters; screen shake moves the camera."
+   }
+  ],
+  "source_title": "Thoughts on Hitstop (Sakurai, Famitsu column vol. 490)",
+  "source_url": "https://www.sourcegaming.info/2015/11/11/thoughts-on-hitstop-sakurais-famitsu-column-vol-490-1/",
+  "source_note": "Both parties momentarily freeze, emphasizing the power of impact.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.hitstun",
+  "field": "game_design",
+  "term": "Hitstun",
+  "subfield": "combat feel",
+  "aliases": [
+   "hit stun",
+   "stagger after hit",
+   "stunned after getting hit",
+   "cant act after being hit",
+   "flinch time",
+   "hit reaction lock"
+  ],
+  "plain": "After getting hit, the target is stuck and cannot act for a moment.",
+  "technical": "A period after being hit in which the target's actions are interrupted and it cannot act.",
+  "use_when": "You want getting hit to interrupt the enemy or the player, or to allow combos.",
+  "not_when": "You mean the brief freeze of both characters on impact (that is hit-stop).",
+  "example": "Give light attacks 12 frames of hitstun so two can combo.",
+  "applies_to": "Fighting games, action combat, enemy reactions.",
+  "related": [
+   "game.hit-stop",
+   "game.invincibility-frames"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.hit-stop",
+    "difference": "Hitstun is the target being unable to act; hit-stop is both sides freezing for a moment at impact."
+   }
+  ],
+  "source_title": "Stunning Detail (Critical Points)",
+  "source_url": "https://critpoints.net/2016/08/14/stunning-detail/",
+  "source_note": "Hitstun interrupts the target's actions; hitstop is a short delay at impact for attacker and target.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.screen-shake",
+  "field": "game_design",
+  "term": "Screen shake",
+  "subfield": "game feel",
+  "aliases": [
+   "screenshake",
+   "camera shake",
+   "shake the screen",
+   "shake the camera",
+   "camera rumble",
+   "screen jolt"
+  ],
+  "plain": "The camera shakes briefly so an explosion or hit feels stronger.",
+  "technical": "A short, quick offset of the camera after an event such as an explosion, used to make the impact appear more powerful.",
+  "use_when": "You want an impact, explosion or landing to feel bigger on screen.",
+  "not_when": "You want the characters themselves to pause (hit-stop) or the controller to vibrate (that is rumble, not in this glossary).",
+  "example": "Add a small screen shake on explosions, stronger the closer the player is.",
+  "applies_to": "Any game with impacts; part of juice.",
+  "related": [
+   "game.juice",
+   "game.hit-stop",
+   "game.game-feel"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.hit-stop",
+    "difference": "Screen shake moves the camera; hit-stop freezes the characters."
+   }
+  ],
+  "source_title": "Game feel (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Game_feel",
+  "source_note": "Screen shake following an explosion can make the impact appear more powerful.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.invincibility-frames",
+  "field": "game_design",
+  "term": "Invincibility frames",
+  "subfield": "combat feel",
+  "aliases": [
+   "i-frames",
+   "iframes",
+   "i frames",
+   "invulnerability frames",
+   "mercy invincibility",
+   "cant be hit for a moment",
+   "immune after getting hit",
+   "invincible while dodging"
+  ],
+  "plain": "For a short time the player cannot take damage, usually right after being hit or while dodging.",
+  "technical": "A temporary state in which a character is immune to damage, commonly right after taking damage or during a dodge or roll.",
+  "use_when": "You want the player protected for a moment after a hit or during a dodge or roll.",
+  "not_when": "You mean the target being stuck after a hit (hitstun) or enemies warning before attacks (telegraphing).",
+  "example": "Give the dodge roll 10 invincibility frames in the middle of the animation.",
+  "applies_to": "Action games, platformers, souls-likes.",
+  "related": [
+   "game.hitstun",
+   "game.hurtbox"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Invincibility (Digital Game Mechanics wiki, WPI)",
+  "source_url": "https://dgmiwiki.wpi.edu/mechanic/invincibility",
+  "source_note": "A temporary state in which a player character becomes immune to damage; common briefly after taking damage.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.telegraphing",
+  "field": "game_design",
+  "term": "Telegraphing",
+  "subfield": "enemy design",
+  "aliases": [
+   "telegraph",
+   "attack telegraph",
+   "wind-up",
+   "windup before attack",
+   "warn before an attack",
+   "show the attack coming",
+   "attack tell",
+   "enemy tells"
+  ],
+  "plain": "An enemy shows clearly what it is about to do before it attacks, so the player can react.",
+  "technical": "Communicating exactly what an enemy is going to do through a delay before the attack, using animation, sound or visual effects.",
+  "use_when": "You want enemy attacks to be readable and fair to dodge.",
+  "not_when": "You want the game to adjust how hard it is (dynamic difficulty) or protect the player after a hit (invincibility frames).",
+  "example": "Telegraph the boss slam with a 0.6 second wind-up and a red ground marker.",
+  "applies_to": "Enemy and boss design in action games.",
+  "related": [
+   "game.difficulty-curve"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Enemy Attacks and Telegraphing (Mike Stout, Game Developer)",
+  "source_url": "https://www.gamedeveloper.com/design/enemy-attacks-and-telegraphing",
+  "source_note": "Communicate exactly what the enemy is going to do, with a delay before the attack shown through animation, sound or VFX.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.game-feel",
+  "field": "game_design",
+  "term": "Game feel",
+  "subfield": "game feel",
+  "aliases": [
+   "feel of the controls",
+   "controls feel",
+   "tactile feel",
+   "feels good to play",
+   "responsiveness",
+   "game feels floaty",
+   "game feels stiff",
+   "kinesthetics"
+  ],
+  "plain": "How it feels in your hands to control the game: responsive, weighty, smooth, or floaty.",
+  "technical": "The intangible, tactile sensation of interacting with a game: how real-time control, simulated space and polish combine.",
+  "use_when": "You are describing the overall feel of controlling the game, not one specific effect.",
+  "not_when": "You mean adding specific effects like particles, sound and shake on top (that is juice).",
+  "example": "The jump feels floaty; tighten the game feel of the movement.",
+  "applies_to": "Movement, controls, combat, any interactive game.",
+  "related": [
+   "game.juice",
+   "game.hit-stop",
+   "game.coyote-time"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.juice",
+    "difference": "Game feel is the whole sensation of control; juice is the added feedback effects that improve it."
+   }
+  ],
+  "source_title": "Game feel (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Game_feel",
+  "source_note": "The intangible, tactile sensation experienced when interacting with video games.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.juice",
+  "field": "game_design",
+  "term": "Juice",
+  "subfield": "game feel",
+  "aliases": [
+   "juicing",
+   "juicy",
+   "game juice",
+   "add polish effects",
+   "make it feel satisfying",
+   "add feedback effects",
+   "more particles and sound"
+  ],
+  "plain": "Adding animations, effects, sounds and screen shake so actions feel satisfying.",
+  "technical": "Improving the feel of a game with animations, special effects, sound effects and similar feedback such as screen shake.",
+  "use_when": "You want to add feedback effects on top of an action that already works.",
+  "not_when": "You mean how the controls themselves respond (game feel) or the game's main repeated activity (core loop).",
+  "example": "Juice the coin pickup with a pop sound, a sparkle and a small bounce.",
+  "applies_to": "Any game; polish pass.",
+  "related": [
+   "game.game-feel",
+   "game.screen-shake"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.game-feel",
+    "difference": "Juice is the added effects; game feel is the overall sensation those effects contribute to."
+   }
+  ],
+  "source_title": "Juicing (GDQuest glossary)",
+  "source_url": "https://school.gdquest.com/glossary/juicing",
+  "source_note": "Improving the feel of a game using animations, special effects, sound effects; includes screenshake.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.coyote-time",
+  "field": "game_design",
+  "term": "Coyote time",
+  "subfield": "platformer controls",
+  "aliases": [
+   "coyote jump",
+   "late jump grace",
+   "jump after leaving a ledge",
+   "jump just after running off",
+   "ledge grace period",
+   "ledge forgiveness"
+  ],
+  "plain": "The player can still jump for a moment after running off a ledge.",
+  "technical": "A short window after leaving a ledge during which a jump is still accepted.",
+  "use_when": "Players complain they pressed jump at the edge and fell anyway.",
+  "not_when": "The jump was pressed slightly before landing (that is input buffering).",
+  "example": "Allow 0.1 seconds of coyote time after leaving a platform.",
+  "applies_to": "Platformers, precision movement.",
+  "related": [
+   "game.input-buffering",
+   "game.game-feel"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.input-buffering",
+    "difference": "Coyote time forgives a jump pressed too late after leaving a ledge; input buffering forgives one pressed too early before landing."
+   }
+  ],
+  "source_title": "Celeste and Forgiveness (Maddy Thorson)",
+  "source_url": "https://maddymakesgames.com/articles/celeste_and_forgiveness/index.html",
+  "source_note": "You can still jump for a short time after leaving a ledge.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.input-buffering",
+  "field": "game_design",
+  "term": "Input buffering",
+  "subfield": "platformer controls",
+  "aliases": [
+   "jump buffering",
+   "jump buffer",
+   "buffer the input",
+   "press jump before landing",
+   "remember the button press",
+   "early input grace",
+   "input buffer"
+  ],
+  "plain": "If the player presses a button a little too early, the game remembers it and does the action as soon as it can.",
+  "technical": "Storing an input pressed shortly before it can be used, such as jump before landing, and performing it on the exact frame it becomes possible.",
+  "use_when": "Players press jump or attack just before landing or before an animation ends and it gets ignored.",
+  "not_when": "The press came just after leaving a ledge (that is coyote time).",
+  "example": "Buffer jump presses for 0.1 seconds before landing.",
+  "applies_to": "Platformers, fighting games, action games.",
+  "related": [
+   "game.coyote-time"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.coyote-time",
+    "difference": "Input buffering handles presses that are too early; coyote time handles a jump that is too late after leaving a ledge."
+   }
+  ],
+  "source_title": "Celeste and Forgiveness (Maddy Thorson)",
+  "source_url": "https://maddymakesgames.com/articles/celeste_and_forgiveness/index.html",
+  "source_note": "Press jump a short time before landing and you will jump on the exact frame that you land.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.hitbox",
+  "field": "game_design",
+  "term": "Hitbox",
+  "subfield": "collision",
+  "aliases": [
+   "hit box",
+   "attack box",
+   "attack area",
+   "damage area of the attack",
+   "area that deals damage",
+   "attack collider"
+  ],
+  "plain": "The invisible shape of an attack that decides where it can hit.",
+  "technical": "The collision area an attack comes from; when it overlaps a hurtbox, the hit registers.",
+  "use_when": "You are tuning where an attack reaches or what it can hit.",
+  "not_when": "You mean the area of a character that can be hit (that is the hurtbox).",
+  "example": "Make the sword hitbox 20 percent longer but keep it thin.",
+  "applies_to": "Combat, fighting games, collision.",
+  "related": [
+   "game.hurtbox"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.hurtbox",
+    "difference": "The hitbox is the attack's damaging area; the hurtbox is the area of a character that can receive the hit."
+   }
+  ],
+  "source_title": "Hitbox vs. Hurtbox (Game Design Skills)",
+  "source_url": "https://gamedesignskills.com/game-design/hitbox-vs-hurtbox/",
+  "source_note": "A hitbox is where an attack comes from; a hurtbox is where a character can get hit.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.hurtbox",
+  "field": "game_design",
+  "term": "Hurtbox",
+  "subfield": "collision",
+  "aliases": [
+   "hurt box",
+   "damage box",
+   "vulnerable area",
+   "where a character can get hit",
+   "area that takes damage",
+   "body collider for damage"
+  ],
+  "plain": "The invisible shape around a character that decides where it can be hit.",
+  "technical": "The collision area on a character that can be struck; a hit registers when an attack's hitbox overlaps it.",
+  "use_when": "Attacks hit when they look like they missed, or miss when they look like they hit, on the target's side.",
+  "not_when": "You are adjusting the reach of the attack itself (that is the hitbox).",
+  "example": "Shrink the player hurtbox during the crouch animation.",
+  "applies_to": "Combat, fighting games, collision.",
+  "related": [
+   "game.hitbox",
+   "game.invincibility-frames"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.hitbox",
+    "difference": "The hurtbox receives hits; the hitbox delivers them."
+   }
+  ],
+  "source_title": "Hitbox vs. Hurtbox (Game Design Skills)",
+  "source_url": "https://gamedesignskills.com/game-design/hitbox-vs-hurtbox/",
+  "source_note": "A hurtbox is where a character can get hit.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.delta-time",
+  "field": "game_design",
+  "term": "Delta time",
+  "subfield": "game loop",
+  "aliases": [
+   "deltatime",
+   "dt",
+   "time.deltatime",
+   "frame time",
+   "time since last frame",
+   "frame rate independent movement",
+   "speed changes with fps"
+  ],
+  "plain": "The time since the last frame, used so movement runs at the same speed on fast and slow computers.",
+  "technical": "The interval in seconds from the last frame to the current one; multiplying movement by it makes it independent of frame rate.",
+  "use_when": "Something moves faster or slower depending on the frame rate.",
+  "not_when": "You mean the main repeated activity of the game (that is the core loop).",
+  "example": "Multiply the player speed by delta time so it moves the same at 30 and 144 fps.",
+  "applies_to": "Game programming, movement, animation.",
+  "related": [],
+  "not_to_confuse_with": [],
+  "source_title": "Time.deltaTime (Unity Scripting API)",
+  "source_url": "https://docs.unity3d.com/6000.2/Documentation/ScriptReference/Time-deltaTime.html",
+  "source_note": "The interval in seconds from the last frame to the current one.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.core-loop",
+  "field": "game_design",
+  "term": "Core loop",
+  "subfield": "game structure",
+  "aliases": [
+   "core game loop",
+   "gameplay loop",
+   "main loop of play",
+   "what the player does over and over",
+   "moment to moment loop",
+   "repeatable cycle of play"
+  ],
+  "plain": "The main set of actions the player repeats most often.",
+  "technical": "The repeatable cycle of actions a player performs most often in a game.",
+  "use_when": "You are talking about what the player does over and over and why it stays fun.",
+  "not_when": "You mean the code that runs every frame (delta time and the update loop) or how difficulty rises over time (difficulty curve).",
+  "example": "Core loop: explore, fight, loot, upgrade, repeat.",
+  "applies_to": "Game design, pitching, prototyping.",
+  "related": [
+   "game.difficulty-curve"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Core game loop (Unity glossary)",
+  "source_url": "https://unity.com/glossary/core-game-loop",
+  "source_note": "The repeatable cycle of actions a player performs most often.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.dynamic-difficulty",
+  "field": "game_design",
+  "term": "Dynamic difficulty adjustment",
+  "subfield": "difficulty",
+  "aliases": [
+   "dda",
+   "dynamic difficulty",
+   "adaptive difficulty",
+   "rubber banding difficulty",
+   "game gets easier if you struggle",
+   "auto adjust difficulty",
+   "difficulty adapts to the player"
+  ],
+  "plain": "The game changes how hard it is while you play, based on how well you are doing.",
+  "technical": "Automatically adjusting parameters, scenarios and behaviors in real time based on the player's ability.",
+  "use_when": "You want difficulty to react to the player during play.",
+  "not_when": "You mean a planned rise in difficulty across levels (that is the difficulty curve).",
+  "example": "If the player dies 3 times in a row, reduce enemy damage by 10 percent.",
+  "applies_to": "Single-player games, accessibility, pacing.",
+  "related": [
+   "game.difficulty-curve"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.difficulty-curve",
+    "difference": "Dynamic difficulty reacts to the player as they play; a difficulty curve is the planned increase set in advance."
+   }
+  ],
+  "source_title": "Dynamic game difficulty balancing (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Dynamic_game_difficulty_balancing",
+  "source_note": "Automatically adjusting parameters, scenarios, and behaviors in real time based on the player's ability.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "game.difficulty-curve",
+  "field": "game_design",
+  "term": "Difficulty curve",
+  "subfield": "difficulty",
+  "aliases": [
+   "difficulty ramp",
+   "difficulty progression",
+   "game gets harder over time",
+   "ramp up the challenge",
+   "difficulty spike",
+   "pacing of challenge"
+  ],
+  "plain": "How the game gets harder as you go through it.",
+  "technical": "The planned way difficulty increases through a game as the player's skill grows.",
+  "use_when": "You are planning how challenge should rise across levels or the run.",
+  "not_when": "You want the game to adjust live to the player (that is dynamic difficulty).",
+  "example": "Smooth the difficulty curve so level 4 is not a sudden spike.",
+  "applies_to": "Level design, progression, pacing.",
+  "related": [
+   "game.dynamic-difficulty",
+   "game.core-loop"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "game.dynamic-difficulty",
+    "difference": "A difficulty curve is planned ahead; dynamic difficulty changes during play based on performance."
+   }
+  ],
+  "source_title": "Game difficulty (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Game_difficulty",
+  "source_note": "Difficulty should increase throughout the game.",
+  "verified": false,
+  "verified_on": null
+ }
+]
