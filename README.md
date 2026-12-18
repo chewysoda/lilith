@@ -635,6 +635,8 @@ So the risk that's left is the model writing a vague or slightly off Task paragr
 
 **Every entry is marked `"verified": false`**: they were written from those sources but nobody has checked them by hand yet, and the translator shows them as *unchecked*. Open the source, check the entry, then set `"verified": true` and `"verified_on": "YYYY-MM-DD"`. To add a term, copy an entry, then run `node desktop\jargon\cli.mjs --lint` to check the file.
 
+`desktop\jargon\terms\` holds longer term lists, one Markdown file per field (about 540 terms in all), collected from Wikipedia, MDN and UX Design Institute glossaries. They are reference only: the translator doesn't load them, and every entry is unchecked. Promote a term by writing it as a full glossary entry.
+
 ### Tests and the test set
 
 ```
