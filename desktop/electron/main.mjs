@@ -28,7 +28,7 @@ process.env.LILITH_PORT ||= '7476'
 // whichever opened second hand over to the first and quit
 app.setPath('userData', process.env.LILITH_PROFILE || join(app.getPath('appData'), 'lilith-mascot')) // LILITH_PROFILE: tests
 app.setAppUserModelId('lilith.mascot')
-if (!app.requestSingleInstanceLock()) app.quit()
+if (!app.requestSingleInstanceLock()) app.exit(0) // quit() would let the rest of this file start a second server first
 
 let win = null, srv = null, origin = ''
 const HOME = findHome()

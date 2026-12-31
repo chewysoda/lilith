@@ -6,7 +6,7 @@
 // The standalone app (desktop/electron/main.mjs) imports this file and calls start(): the server then runs inside
 // the app's own process and the app draws the window itself.
 import http from 'node:http'
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync, statSync, createReadStream } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, readdirSync, unlinkSync, rmSync, statSync, createReadStream } from 'node:fs'
 import { join, dirname, extname, basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -14,6 +14,7 @@ import os from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { TOOL_NAMES, webTools, runWebTool, webPrompt, sitesNote, detectEngine, engineName, configure as configureWeb, privateHost, UA, webSearch, imageSearch, fetchPage, WEB_DEFAULTS, LIBRARY_CHARS } from './web.mjs'
 import { createLibrary } from './library.mjs'
+import { checkSettings } from './settings-check.mjs'
 import { speakWav, ttsStatus, warmTts } from './tts.mjs'
 import { createJargon } from './jargon/index.mjs'
 import { OPTIONS as JARGON_OPTIONS } from './jargon/ollama.mjs'
@@ -1098,7 +1099,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/settings' && req.method === 'POST') {
       const b = await json(req)
-      for (const k of Object.keys(b)) if (k in settings || k === 'study') settings[k] = b[k]
+      const { ok, bad } = checkSettings(b)
+      if (bad.length) return send(res, 400, { error: `not saved, bad value for: ${bad.join(', ')}` })
+      Object.assign(settings, ok)
       if (b.webcfg) { settings.webcfg = { ...WEB_DEFAULTS, ...b.webcfg, blocked: cleanSites(b.webcfg.blocked) }; embedPick.at = 0 }
       configureAll()
       saveSettings()
@@ -1268,23 +1271,30 @@ function openWindow() {
 const EXPORTS = join(DATA, 'export')
 let pdfRenderer = null // the standalone app prints with its own Chromium: (url) => Promise<Buffer>
 export function setPdfRenderer(fn) { pdfRenderer = fn }
+const PDF_LIMIT = 60000
+function pdfTimeout(work) {
+  let t
+  const late = new Promise((_, j) => { t = setTimeout(() => j(new Error(`PDF export took longer than ${PDF_LIMIT / 1000} s, so it was stopped. Try again, or export fewer messages.`)), PDF_LIMIT) })
+  return Promise.race([work, late]).finally(() => clearTimeout(t))
+}
 async function htmlToPdf(html) {
   mkdirSync(EXPORTS, { recursive: true })
   const id = newId() + '.html', file = join(EXPORTS, id)
   writeFileSync(file, html)
-  if (pdfRenderer) { try { return await pdfRenderer(`${ORIGIN}/export/${id}`) } finally { try { unlinkSync(file) } catch {} } }
+  if (pdfRenderer) { try { return await pdfTimeout(pdfRenderer(`${ORIGIN}/export/${id}`)) } finally { try { unlinkSync(file) } catch {} } }
   const b = findBrowser()
   if (!b) { try { unlinkSync(file) } catch {} throw new Error('PDF export needs Edge or Chrome') }
-  const profile = join(DATA, 'print-profile')
-  try { unlinkSync(join(profile, 'DevToolsActivePort')) } catch {}
+  const profile = mkdtempSync(join(os.tmpdir(), 'lilith-print-')) // one each, so two exports at once can't collide
   const ed = spawn(b, ['--headless=new', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--disable-extensions', 'about:blank'], { stdio: 'ignore', windowsHide: true })
+  const exited = new Promise(r => { ed.once('exit', r); ed.once('error', r) })
   const sleep = ms => new Promise(r => setTimeout(r, ms))
-  try {
+  const print = async () => {
     let port
     for (let i = 0; i < 80 && !port; i++) { try { port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() } catch {} if (!port) await sleep(150) }
     if (!port) throw new Error("headless Edge didn't start")
     let tab
     for (let i = 0; i < 40 && !tab; i++) { try { tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page') } catch {} if (!tab) await sleep(150) }
+    if (!tab) throw new Error('headless Edge opened no page to print')
     const ws = new WebSocket(tab.webSocketDebuggerUrl)
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('devtools connection failed')) })
     let n = 0
@@ -1300,7 +1310,13 @@ async function htmlToPdf(html) {
       marginTop: 0.5, marginBottom: 0.6, marginLeft: 0.55, marginRight: 0.55 })
     ws.close()
     return Buffer.from(r.data, 'base64')
-  } finally { try { ed.kill() } catch {} try { unlinkSync(file) } catch {} }
+  }
+  try { return await pdfTimeout(print()) } finally {
+    try { ed.kill() } catch {}
+    try { unlinkSync(file) } catch {}
+    // Edge holds its profile open for a moment after it's told to quit
+    Promise.race([exited, sleep(5000)]).then(() => rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })).catch(() => {})
+  }
 }
 
 // everything lilith uses, started together when the server comes up rather than one by one on first use:

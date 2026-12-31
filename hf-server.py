@@ -229,9 +229,12 @@ def prepare(body):
     think = kw.get('enable_thinking', True)
     prompt = tok.apply_chat_template(to_template(body.get('messages') or []), tools=body.get('tools') or None,
                                      tokenize=False, add_generation_prompt=True, enable_thinking=think)
-    ids = tok(prompt, return_tensors='pt').input_ids.to(model.device)
+    ids = tok(prompt, return_tensors='pt').input_ids
     n = ids.shape[1]
-    room = max(256, A.ctx - n)
+    if n >= A.ctx:
+        raise ValueError(f'the prompt is {n} tokens but the context window is {A.ctx}; shorten it or start the server with a bigger -c')
+    ids = ids.to(model.device)
+    room = A.ctx - n
     max_new = min(int(body.get('max_tokens') or body.get('n_predict') or room), room)
     temp = body.get('temperature', GEN.temperature if GEN.temperature is not None else 1.0)
     gen = dict(input_ids=ids, attention_mask=torch.ones_like(ids), max_new_tokens=max_new, use_cache=True,

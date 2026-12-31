@@ -8,7 +8,7 @@ A terminal chat app for your local Ollama models. Your Claude Code mascot lives 
 │                             ││   what's the latest stable Node.js? check online   │
 │ hi~ i'm running qwen3.5:9b  ││                                                    │
 │                             ││ ✦ qwen3.5:9b  50.0 tok/s · 317 tok · 14.7s         │
-│ k1mchi@LAPTOP-GOSDJQQ5      ││   ⌕ searched "latest stable version of Node.js"    │
+│ you@YOUR-PC                 ││   ⌕ searched "latest stable version of Node.js"    │
 │ ──────────────────────      ││   ↗ read nodejs.org/en/blog/release/… · 5.9k chars │
 │ OS      Windows 11 Home     ││   As of November 24, 2026, the latest …            │
 │ CPU     i9-13980HX 12%      ││                                                    │
@@ -47,7 +47,7 @@ A terminal chat app for your local Ollama models. Your Claude Code mascot lives 
 
 | How | What to do |
 |---|---|
-| **Double-click** | Open `C:\Users\k1mchi\lilith` and double-click `lilith.cmd`. It opens in its own maximized Windows Terminal window. |
+| **Double-click** | Open `C:\Users\you\lilith` and double-click `lilith.cmd`. It opens in its own maximized Windows Terminal window. |
 | **From PowerShell, new window** | `& "$HOME\lilith\lilith.cmd"` |
 | **In the current terminal** | `node "$HOME\lilith\app.mjs"` |
 
@@ -420,9 +420,9 @@ Some models are only released as safetensors with their own custom code, so neit
 ```json
 {
   "name": "sensenova-loop-9b",
-  "path": "C:\\Users\\k1mchi\\models\\SenseNova-Loop-9B",
+  "path": "C:\\Users\\you\\models\\SenseNova-Loop-9B",
   "params": "9B", "quant": "bnb 4-bit",
-  "cmd": ["C:\\Program Files\\Python310\\python.exe", "C:\\Users\\k1mchi\\mascot-chat\\hf-server.py"]
+  "cmd": ["C:\\Program Files\\Python310\\python.exe", "C:\\Users\\you\\mascot-chat\\hf-server.py"]
 }
 ```
 

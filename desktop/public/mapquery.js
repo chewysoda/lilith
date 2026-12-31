@@ -20,7 +20,7 @@ const words = s => String(s || '').split(/[\s,;:()[\]{}"“”'‘’/|]+|\s[-�
 const keep = w => w.length > 1 || /\d/.test(w) // "World War 1" keeps its 1
 const meaningful = s => words(s).filter(w => keep(w) && !FILLER.has(w.toLowerCase()))
 // a typed topic only loses the asking ("make me a mind map of") and glue words; "causes" is the subject there
-const ASKING = new Set('make create build give draw show explain tell teach me my mind map maps notes flashcards quiz please detailed simple simply quick about on of for the a an and or to in with i want need help understand exam exams test revision.split(' '))
+const ASKING = new Set('make create build give draw show explain tell teach me my mind map maps notes flashcards quiz please detailed simple simply quick about on of for the a an and or to in with i want need help understand exam exams test revision'.split(' '))
 // "Photosynthesis: how plants make food" -> "Photosynthesis"
 const shortTopic = s => String(s || '').split(/\s*[:—–(]\s*|\s+-\s+/)[0].trim()
 
