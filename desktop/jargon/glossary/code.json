@@ -1,0 +1,471 @@
+[
+ {
+  "id": "code.debounce",
+  "field": "code",
+  "term": "Debounce",
+  "subfield": "performance",
+  "aliases": [
+   "debouncing",
+   "debounced",
+   "wait until typing stops",
+   "only run after they stop",
+   "run once after a pause",
+   "dont fire on every keystroke"
+  ],
+  "plain": "Wait until a burst of events stops, then run the action once.",
+  "technical": "Discarding operations that happen too close together and consolidating them into a single call after activity stops.",
+  "use_when": "You want something like search-as-you-type to run once after the user pauses.",
+  "not_when": "You want it to keep running during activity but at most every so often (that is throttle).",
+  "example": "Debounce the search box by 300 ms so it searches once typing pauses.",
+  "applies_to": "Search inputs, resize handlers, autosave.",
+  "related": [
+   "code.throttle"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.throttle",
+    "difference": "Debounce waits for activity to stop and runs once; throttle runs at a fixed maximum rate while activity continues."
+   }
+  ],
+  "source_title": "Debounce (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Debounce",
+  "source_note": "Discard operations that occur too close together and consolidate them into a single invocation.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.throttle",
+  "field": "code",
+  "term": "Throttle",
+  "subfield": "performance",
+  "aliases": [
+   "throttling",
+   "throttled",
+   "rate limit the handler",
+   "run at most every",
+   "limit how often it runs",
+   "fire at most once per"
+  ],
+  "plain": "Let an action run at most once every so often, even if it is triggered constantly.",
+  "technical": "Limiting an operation so it can only be performed at a certain rate.",
+  "use_when": "You want steady updates during continuous activity, like scrolling, but fewer of them.",
+  "not_when": "You want one run after activity stops (that is debounce).",
+  "example": "Throttle the scroll handler to once every 100 ms.",
+  "applies_to": "Scroll, mousemove, game input, API calls.",
+  "related": [
+   "code.debounce"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.debounce",
+    "difference": "Throttle keeps running at a capped rate during activity; debounce waits until it stops."
+   }
+  ],
+  "source_title": "Throttle (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Throttle",
+  "source_note": "An operation can only be performed at a certain rate.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.main-thread",
+  "field": "code",
+  "term": "Main thread",
+  "subfield": "concurrency",
+  "aliases": [
+   "ui thread",
+   "blocking the main thread",
+   "page freezes while it works",
+   "ui freezes",
+   "app hangs during work",
+   "long task blocks the page"
+  ],
+  "plain": "The one thread that handles clicks and drawing the screen; if it is busy, the app freezes.",
+  "technical": "In the browser, the thread that handles user events and rendering; a slow script on it slows the whole page.",
+  "use_when": "The interface freezes or stutters while some work runs.",
+  "not_when": "You mean moving the work somewhere else (that is a web worker) or two tasks clashing over the same data (race condition).",
+  "example": "Parsing the file blocks the main thread; move it off so the UI stays responsive.",
+  "applies_to": "Web apps, Electron, UI performance.",
+  "related": [
+   "code.web-worker",
+   "code.async"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.web-worker",
+    "difference": "The main thread is where UI work runs; a web worker is a separate thread you move heavy work to."
+   }
+  ],
+  "source_title": "Thread (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Thread",
+  "source_note": "The main thread handles user events and rendering; a slow script slows the whole browser.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.web-worker",
+  "field": "code",
+  "term": "Web worker",
+  "subfield": "concurrency",
+  "aliases": [
+   "web workers",
+   "worker thread",
+   "background thread in the browser",
+   "run it off the main thread",
+   "offload heavy work",
+   "move work to a worker"
+  ],
+  "plain": "A separate background thread in the browser for heavy work, so the page stays responsive.",
+  "technical": "A way to run long tasks on a separate thread from the browser's main thread.",
+  "use_when": "Heavy computation makes the page freeze and you want it in the background.",
+  "not_when": "The work is waiting on the network or disk rather than computing (async is usually enough).",
+  "example": "Run the image resizing in a web worker.",
+  "applies_to": "Web apps, Electron renderers.",
+  "related": [
+   "code.main-thread",
+   "code.async"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.async",
+    "difference": "A web worker runs code on another thread; async code still runs on the same thread but does not wait."
+   }
+  ],
+  "source_title": "Thread (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Thread",
+  "source_note": "Web workers let long tasks run off the main thread.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.async",
+  "field": "code",
+  "term": "Asynchronous",
+  "subfield": "concurrency",
+  "aliases": [
+   "async",
+   "async await",
+   "non-blocking",
+   "dont wait for it",
+   "run alongside",
+   "promise based",
+   "without stopping to wait"
+  ],
+  "plain": "Start a task and carry on with other work instead of waiting for it to finish.",
+  "technical": "Asking for a task to be performed alongside other work without stopping to wait for it to complete.",
+  "use_when": "You are waiting on the network, disk or a timer and do not want to stop everything.",
+  "not_when": "The work itself is heavy computation that needs another thread (that is a web worker).",
+  "example": "Make the file save asynchronous so the editor keeps responding.",
+  "applies_to": "I/O, network calls, Node, browsers.",
+  "related": [
+   "code.main-thread",
+   "code.web-worker",
+   "code.race-condition"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Asynchronous (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Asynchronous",
+  "source_note": "Ask that a task be performed alongside the original task without stopping to wait for it to complete.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.lazy-loading",
+  "field": "code",
+  "term": "Lazy loading",
+  "subfield": "performance",
+  "aliases": [
+   "lazy load",
+   "lazy-load",
+   "load on demand",
+   "load only when needed",
+   "defer loading",
+   "load images when they scroll into view"
+  ],
+  "plain": "Do not load something until it is actually needed.",
+  "technical": "Delaying the loading of some resources until they are needed, to shorten the initial load.",
+  "use_when": "The first load is slow because it loads things the user may never see.",
+  "not_when": "You mean splitting a long list of data into pages from the server (pagination) or drawing only visible rows (virtualization).",
+  "example": "Lazy load the images below the fold.",
+  "applies_to": "Images, modules, routes, heavy components.",
+  "related": [
+   "code.pagination",
+   "code.list-virtualization"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.pagination",
+    "difference": "Lazy loading delays loading a resource until needed; pagination splits data into pages per request."
+   }
+  ],
+  "source_title": "Lazy loading (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Lazy_load",
+  "source_note": "Delays the loading of some assets until they are needed.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.idempotent",
+  "field": "code",
+  "term": "Idempotent",
+  "subfield": "api design",
+  "aliases": [
+   "idempotency",
+   "safe to retry",
+   "same result if called twice",
+   "repeatable request",
+   "retry without side effects",
+   "no double charge on retry"
+  ],
+  "plain": "Doing it twice has the same effect as doing it once, so retries are safe.",
+  "technical": "An operation is idempotent if making the same request once or many times has the same effect on the server.",
+  "use_when": "You worry that a retried request could create duplicates or double charges.",
+  "not_when": "You mean storing results to reuse them (that is caching or memoization).",
+  "example": "Make the payment endpoint idempotent with a request key.",
+  "applies_to": "APIs, HTTP methods, retries.",
+  "related": [],
+  "not_to_confuse_with": [],
+  "source_title": "Idempotent (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Idempotent",
+  "source_note": "An HTTP method is idempotent if the intended effect of one request is the same as several identical requests.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.cache",
+  "field": "code",
+  "term": "Cache",
+  "subfield": "performance",
+  "aliases": [
+   "caching",
+   "cached",
+   "http cache",
+   "store responses for reuse",
+   "dont refetch every time",
+   "keep a copy to reuse"
+  ],
+  "plain": "Keep a copy of a response so it does not have to be fetched again.",
+  "technical": "A store that holds HTTP responses temporarily so later requests for the same resource can be served from it.",
+  "use_when": "The same data is fetched over and over from the network.",
+  "not_when": "You mean remembering the results of a function for the same inputs inside your code (that is memoization).",
+  "example": "Cache the API response for 5 minutes.",
+  "applies_to": "HTTP, browsers, servers, CDNs.",
+  "related": [
+   "code.memoization"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.memoization",
+    "difference": "A cache stores fetched responses; memoization stores a function's results for the same inputs."
+   }
+  ],
+  "source_title": "Cache (MDN Glossary)",
+  "source_url": "https://developer.mozilla.org/en-US/docs/Glossary/Cache",
+  "source_note": "A cache stores HTTP responses temporarily so they can be used for subsequent requests.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.memoization",
+  "field": "code",
+  "term": "Memoization",
+  "subfield": "performance",
+  "aliases": [
+   "memoize",
+   "memoized",
+   "remember function results",
+   "dont recompute the same thing",
+   "usememo",
+   "cache the result of a function"
+  ],
+  "plain": "Remember what a function returned for some inputs, and reuse it next time instead of recalculating.",
+  "technical": "Storing the results of expensive calls to pure functions and returning the stored result when the same inputs occur again.",
+  "use_when": "The same expensive calculation runs again and again with the same inputs.",
+  "not_when": "You mean keeping network responses (that is an HTTP cache) or the function has side effects.",
+  "example": "Memoize the path cost function by its start and end tiles.",
+  "applies_to": "Pure functions, React renders, dynamic programming.",
+  "related": [
+   "code.cache"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.cache",
+    "difference": "Memoization reuses a function's past results by input; a cache keeps copies of fetched resources."
+   }
+  ],
+  "source_title": "Memoization (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Memoization",
+  "source_note": "Storing the results of expensive calls to pure functions and returning the cached result when the same inputs occur again.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.list-virtualization",
+  "field": "code",
+  "term": "List virtualization",
+  "subfield": "performance",
+  "aliases": [
+   "virtualization",
+   "virtualized list",
+   "windowing",
+   "react-window",
+   "only render visible rows",
+   "huge list is slow to scroll",
+   "render what is on screen"
+  ],
+  "plain": "Only draw the rows that are on screen, so a huge list stays fast.",
+  "technical": "Rendering only the items visible to the user in a long list, and swapping them as the user scrolls.",
+  "use_when": "A list with thousands of rows makes the page slow or janky.",
+  "not_when": "You want fewer items fetched from the server at once (pagination) or to delay loading assets (lazy loading).",
+  "example": "Virtualize the chat history so only visible messages are in the DOM.",
+  "applies_to": "Long lists, tables, chat logs.",
+  "related": [
+   "code.pagination",
+   "code.lazy-loading"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.pagination",
+    "difference": "Virtualization still has all the data but draws only visible rows; pagination fetches the data in pages."
+   }
+  ],
+  "source_title": "Virtualize large lists with react-window (web.dev)",
+  "source_url": "https://web.dev/articles/virtualize-long-lists-react-window",
+  "source_note": "Only rendering what is visible to the user.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.pagination",
+  "field": "code",
+  "term": "Pagination",
+  "subfield": "api design",
+  "aliases": [
+   "paginate",
+   "paging",
+   "load in pages",
+   "page through results",
+   "limit and offset",
+   "cursor pagination",
+   "next page of results"
+  ],
+  "plain": "Get data in chunks, one page at a time, instead of all at once.",
+  "technical": "Controlling how much data flows between client and server in each request by splitting results into pages.",
+  "use_when": "An API returns too much data at once, or you need next and previous pages.",
+  "not_when": "You have all the data but drawing it is slow (that is virtualization).",
+  "example": "Paginate the results endpoint at 50 items per page.",
+  "applies_to": "APIs, databases, lists.",
+  "related": [
+   "code.list-virtualization",
+   "code.lazy-loading"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.list-virtualization",
+    "difference": "Pagination splits data per request; virtualization renders only visible rows of data already loaded."
+   }
+  ],
+  "source_title": "API Pagination (Gusto Engineering)",
+  "source_url": "https://embedded.gusto.com/blog/api-pagination/",
+  "source_note": "Controls how much data flows between a client and a server in each request.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.race-condition",
+  "field": "code",
+  "term": "Race condition",
+  "subfield": "concurrency",
+  "aliases": [
+   "race",
+   "data race",
+   "timing bug",
+   "works sometimes fails sometimes",
+   "depends on which finishes first",
+   "random wrong result",
+   "flaky because of timing"
+  ],
+  "plain": "A bug where the result depends on which of two things finishes first.",
+  "technical": "Behavior that depends on the relative timing or ordering of events, often from concurrent code touching shared state.",
+  "use_when": "A bug appears only sometimes, depending on timing.",
+  "not_when": "Everything stops and waits forever (that is a deadlock).",
+  "example": "Two saves race and the older one overwrites the newer one.",
+  "applies_to": "Threads, async code, databases.",
+  "related": [
+   "code.deadlock",
+   "code.async"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.deadlock",
+    "difference": "A race condition gives wrong or random results from timing; a deadlock makes tasks wait on each other forever."
+   }
+  ],
+  "source_title": "Python glossary (docs.python.org)",
+  "source_url": "https://docs.python.org/3/glossary.html",
+  "source_note": "A condition of a program where its behavior depends on the relative timing or ordering of events.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.deadlock",
+  "field": "code",
+  "term": "Deadlock",
+  "subfield": "concurrency",
+  "aliases": [
+   "deadlocked",
+   "dead lock",
+   "everything hangs waiting",
+   "stuck waiting on each other",
+   "two locks waiting forever",
+   "threads stuck"
+  ],
+  "plain": "Two or more parts each wait for the other, so none of them can ever continue.",
+  "technical": "A state in which no member of a group can proceed because each waits for another member, for example to release a lock.",
+  "use_when": "The program hangs forever with tasks waiting on each other.",
+  "not_when": "The program runs but gives inconsistent results depending on timing (that is a race condition).",
+  "example": "Always take the two locks in the same order to avoid a deadlock.",
+  "applies_to": "Threads, locks, databases.",
+  "related": [
+   "code.race-condition"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "code.race-condition",
+    "difference": "A deadlock is everything stuck waiting; a race condition is a result that depends on timing."
+   }
+  ],
+  "source_title": "Deadlock (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Deadlock_(computer_science)",
+  "source_note": "No member of some group of entities can proceed because each waits for another member.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "code.memory-leak",
+  "field": "code",
+  "term": "Memory leak",
+  "subfield": "reliability",
+  "aliases": [
+   "leaking memory",
+   "memory keeps growing",
+   "ram usage keeps going up",
+   "app gets slower over time",
+   "not freeing memory",
+   "out of memory after a while"
+  ],
+  "plain": "The program keeps holding memory it no longer needs, so its memory use grows over time.",
+  "technical": "A program incorrectly manages memory so that memory which is no longer needed is not released.",
+  "use_when": "Memory use climbs the longer the app runs.",
+  "not_when": "The app is slow from the start because of heavy work (look at the main thread or caching instead).",
+  "example": "Remove the event listeners on close; they cause a memory leak.",
+  "applies_to": "Long-running apps, games, servers.",
+  "related": [],
+  "not_to_confuse_with": [],
+  "source_title": "Memory leak (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Memory_leak",
+  "source_note": "A program incorrectly manages memory allocations so that memory which is no longer needed is not released.",
+  "verified": false,
+  "verified_on": null
+ }
+]

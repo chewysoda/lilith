@@ -12,7 +12,9 @@
     "app": "electron .",
     "build:app": "node desktop/electron/build.mjs",
     "build:app:shortcut": "node desktop/electron/build.mjs --shortcut",
-    "web": "node desktop/server.mjs --open"
+    "web": "node desktop/server.mjs --open",
+    "test:jargon": "node --test desktop/jargon/test/*.test.mjs",
+    "eval:jargon": "node desktop/jargon/eval/run.mjs"
   },
   "dependencies": {
     "kokoro-js": "^1.2.1"

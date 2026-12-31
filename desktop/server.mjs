@@ -15,6 +15,8 @@ import { randomBytes } from 'node:crypto'
 import { TOOL_NAMES, webTools, runWebTool, webPrompt, sitesNote, detectEngine, engineName, configure as configureWeb, privateHost, UA, webSearch, imageSearch, fetchPage, WEB_DEFAULTS, LIBRARY_CHARS } from './web.mjs'
 import { createLibrary } from './library.mjs'
 import { speakWav, ttsStatus, warmTts } from './tts.mjs'
+import { createJargon } from './jargon/index.mjs'
+import { OPTIONS as JARGON_OPTIONS } from './jargon/ollama.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE) // the terminal app's folder: her.mjs, her.json, config.json, llama.json, lilith.ico
@@ -40,6 +42,7 @@ const settings = {
   folders: [], // chat folders: [{ id, name, open }]
   length: 'detailed', // answer length: brief, normal, detailed or exhaustive
   voice: 'af_nicole', voiceSpeed: 1, // read aloud: a Kokoro voice id (or 'system' for the browser's own voices) and how fast
+  jargon: { model: '', selectModel: '' }, // the jargon translator's Ollama models; empty picks qwen3.5:4b, then qwen3.5:9b, then the chat model
   ...readJson(SET_FILE, {}),
 }
 settings.webcfg = { ...WEB_DEFAULTS, ...(settings.webcfg || {}) } // search depth, freshness, your sites, blocked sites, library, embeddings
@@ -113,6 +116,22 @@ async function embed(texts, kind = 'doc') {
   return out
 }
 const library = createLibrary(DATA, { embed })
+// the jargon translator (desktop/jargon): plain words in, a prompt with checked glossary terms out. Ollama models only,
+// with low temperature, a small context and no thinking, so it fits next to the embedding model on an 8 GB card.
+const jargon = createJargon({
+  dataDir: DATA, embed, embedModel,
+  models: async () => { try { const t = await api('/api/tags'); ollamaUp = true; return (t.models || []).map(m => m.name) } catch { return null } },
+  settings: () => ({ ...(settings.jargon || {}), fallback: isClaude(settings.model) || isLlama(settings.model) ? '' : settings.model }),
+  async llm({ model, prompt, schema, signal }) {
+    const thinking = (await modelCaps(model)).includes('thinking')
+    const sig = AbortSignal.any([signal || new AbortController().signal, AbortSignal.timeout(120000)])
+    for (let i = 0; i < 2; i++) { // one retry if the reply isn't valid JSON
+      const j = await api('/api/chat', { model, stream: false, messages: [{ role: 'user', content: prompt }], format: schema, options: JARGON_OPTIONS, ...(thinking ? { think: false } : {}) }, sig)
+      try { return JSON.parse(j.message?.content || '') } catch {}
+    }
+    throw new Error('the model did not return valid JSON')
+  },
+})
 // blocked sites as the user typed them ("pinterest.com, https://www.quora.com/") -> ["pinterest.com", "quora.com"]
 const cleanSites = v => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map(s => String(s).trim().toLowerCase()
   .replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, m => m.startsWith('/') ? m.replace(/[?#].*$/, '').replace(/\/+$/, '') : ''))
@@ -1027,6 +1046,29 @@ async function sysStats() {
   }
 }
 
+// ---------------------------------------------------------------- jargon translator routes
+async function jargonRoute(sub, req, res, url) {
+  const post = req.method === 'POST'
+  try {
+    if (sub === 'status') return send(res, 200, await jargon.status())
+    if (sub === 'translate' && post) {
+      const ctrl = new AbortController(); res.on('close', () => ctrl.abort())
+      return send(res, 200, await jargon.translate(await json(req), ctrl.signal))
+    }
+    if (sub === 'reverse' && post) return send(res, 200, jargon.reverse(await json(req)))
+    if (sub === 'entry') { const e = jargon.entry(url.searchParams.get('id') || ''); return e ? send(res, 200, e) : send(res, 404, { error: 'no such entry' }) }
+    if (sub === 'glossary') return send(res, 200, jargon.list(url.searchParams.get('field')))
+    if (sub === 'profile') {
+      if (!post) return send(res, 200, jargon.store.profiles())
+      const b = await json(req)
+      return send(res, 200, jargon.store.setProfile(b.field, b.values || {}))
+    }
+    if (sub === 'history') return send(res, 200, jargon.store.history(url.searchParams.get('q') || '', 100))
+    if (sub === 'history/clear' && post) { jargon.store.clearHistory(); return send(res, 200, { ok: true }) }
+    return send(res, 404, { error: 'not found' })
+  } catch (e) { if (!res.headersSent) return send(res, 400, { error: String(e.message || e) }) }
+}
+
 let clients = 0, lastSeen = Date.now()
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, ORIGIN)
@@ -1087,6 +1129,7 @@ const server = http.createServer(async (req, res) => {
       try { out({ done: await buildMap(body, ctrl.signal, out) }) } catch (e) { if (!ctrl.signal.aborted) out({ error: String(e.message || e) }) }
       return res.end()
     }
+    if (p.startsWith('/api/jargon/')) return jargonRoute(p.slice(12), req, res, url)
     if (p === '/api/chats' && req.method === 'GET') return send(res, 200, chatList())
     if (p === '/api/sys') return send(res, 200, await sysStats())
     let m

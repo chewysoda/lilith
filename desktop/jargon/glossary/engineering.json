@@ -1,0 +1,522 @@
+[
+ {
+  "id": "eng.von-mises-stress",
+  "field": "engineering",
+  "term": "Von Mises stress",
+  "subfield": "stress analysis",
+  "aliases": [
+   "von mises",
+   "equivalent stress",
+   "vm stress",
+   "will it yield",
+   "combined stress value",
+   "mises stress"
+  ],
+  "plain": "One number that combines all the stresses at a point, compared with yield strength to see if a ductile metal will start to yield.",
+  "technical": "A scalar stress from the stress tensor; by the von Mises criterion, a ductile material starts yielding when it reaches the material's yield value.",
+  "use_when": "You want to know if a ductile metal part (steel, aluminium) will start to deform permanently.",
+  "not_when": "The material is brittle, or the failure is from repeated loading (fatigue) or collapse under compression (buckling).",
+  "example": "Plot von Mises stress and compare the peak with the yield strength of 6061-T6.",
+  "applies_to": "Static structural analysis of ductile metals.",
+  "related": [
+   "eng.yield-strength",
+   "eng.factor-of-safety",
+   "eng.static-structural"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.yield-strength",
+    "difference": "Von Mises stress is what the part sees; yield strength is the material's limit you compare it to."
+   }
+  ],
+  "source_title": "von Mises yield criterion (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Von_Mises_yield_criterion",
+  "source_note": "Yielding of a ductile material begins when the second invariant of deviatoric stress reaches a critical value; von Mises stress is a scalar from the Cauchy stress tensor.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.yield-strength",
+  "field": "engineering",
+  "term": "Yield strength",
+  "subfield": "materials",
+  "aliases": [
+   "yield stress",
+   "yield point",
+   "elastic limit",
+   "permanent bend",
+   "starts to deform permanently",
+   "plastic deformation starts"
+  ],
+  "plain": "The stress at which a material stops springing back and starts to bend permanently.",
+  "technical": "The stress at the yield point, where a material begins to deform plastically; the limit of elastic behavior.",
+  "use_when": "You need the material limit for a one-time load.",
+  "not_when": "The load repeats many times (that is fatigue, which can fail below yield).",
+  "example": "Check the peak stress stays below the yield strength with a factor of safety of 2.",
+  "applies_to": "Material selection, static checks.",
+  "related": [
+   "eng.von-mises-stress",
+   "eng.fatigue",
+   "eng.factor-of-safety"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.fatigue",
+    "difference": "Yield is failure from one large load; fatigue is cracking from many repeated smaller loads."
+   }
+  ],
+  "source_title": "Yield (engineering) (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Yield_(engineering)",
+  "source_note": "The yield strength is the stress corresponding to the yield point at which the material begins to deform plastically.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.factor-of-safety",
+  "field": "engineering",
+  "term": "Factor of safety",
+  "subfield": "design margins",
+  "aliases": [
+   "fos",
+   "safety factor",
+   "sf",
+   "how much margin",
+   "how much stronger than needed",
+   "design margin"
+  ],
+  "plain": "How many times stronger the part is than it needs to be for the biggest expected load.",
+  "technical": "A ratio expressing how much stronger a system is than it needs to be for its specified maximum load.",
+  "use_when": "You want to report or check the margin against failure.",
+  "not_when": "You only want the raw stress value (von Mises) without comparing to a limit.",
+  "example": "Report the minimum factor of safety against yield.",
+  "applies_to": "Design checks, reports.",
+  "related": [
+   "eng.yield-strength",
+   "eng.von-mises-stress"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Factor of safety (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Factor_of_safety",
+  "source_note": "Expresses how much stronger a system is than it needs to be for its specified maximum load.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.static-structural",
+  "field": "engineering",
+  "term": "Static structural analysis",
+  "subfield": "analysis types",
+  "aliases": [
+   "static analysis",
+   "static structural",
+   "linear static",
+   "steady load analysis",
+   "will it hold under the load",
+   "stress under a constant load"
+  ],
+  "plain": "Checking stress and bending under loads that are applied slowly or stay constant, ignoring vibration.",
+  "technical": "Analysis of a structure's response to loads applied slowly enough that inertia forces can be ignored.",
+  "use_when": "Loads are steady or change slowly, and you want stress and deflection.",
+  "not_when": "Loads change quickly or the part vibrates (use modal or harmonic response analysis).",
+  "example": "Run a static structural analysis of the bracket with a 500 N load at the hole.",
+  "applies_to": "Brackets, frames, parts under steady loads.",
+  "related": [
+   "eng.modal-analysis",
+   "eng.deflection",
+   "eng.von-mises-stress"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.modal-analysis",
+    "difference": "Static analysis handles steady loads; modal analysis finds how the part naturally vibrates."
+   }
+  ],
+  "source_title": "Structural dynamics (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Structural_dynamics",
+  "source_note": "If a load changes slowly, the response may be determined with static analysis; if quickly, dynamic analysis is needed.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.deflection",
+  "field": "engineering",
+  "term": "Deflection",
+  "subfield": "stress analysis",
+  "aliases": [
+   "displacement",
+   "sag",
+   "bending distance",
+   "how much it bends",
+   "how far it moves under load",
+   "beam sag"
+  ],
+  "plain": "How far a beam or part bends sideways under load.",
+  "technical": "The degree to which part of a long structural element, such as a beam, is deformed laterally under a load.",
+  "use_when": "You care how much a part bends or sags, even if it does not break.",
+  "not_when": "The part suddenly gives way under compression (that is buckling).",
+  "example": "Limit tip deflection of the arm to 2 mm.",
+  "applies_to": "Beams, shelves, arms, frames.",
+  "related": [
+   "eng.buckling",
+   "eng.static-structural"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.buckling",
+    "difference": "Deflection is gradual bending under load; buckling is a sudden change of shape under compression."
+   }
+  ],
+  "source_title": "Deflection (engineering) (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Deflection_(engineering)",
+  "source_note": "The degree to which a part of a long structural element (such as a beam) is deformed laterally under a load.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.buckling",
+  "field": "engineering",
+  "term": "Buckling",
+  "subfield": "stability",
+  "aliases": [
+   "buckle",
+   "column collapse",
+   "bows under compression",
+   "sudden collapse under compression",
+   "thin wall crumples",
+   "euler buckling"
+  ],
+  "plain": "A thin part under compression suddenly bows or crumples, often well below the stress that would break it.",
+  "technical": "A sudden change in shape of a structural component under load, such as a column bowing under compression or a plate wrinkling under shear.",
+  "use_when": "Slender columns, thin walls or panels are under compression.",
+  "not_when": "You mean ordinary bending under load (that is deflection).",
+  "example": "Check buckling of the 2 mm wall under the 3 kN axial load.",
+  "applies_to": "Columns, struts, thin walls, sheet metal.",
+  "related": [
+   "eng.deflection",
+   "eng.factor-of-safety"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.deflection",
+    "difference": "Buckling is a sudden loss of stability; deflection is the normal amount of bending."
+   }
+  ],
+  "source_title": "Buckling (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Buckling",
+  "source_note": "Buckling is the sudden change in shape (deformation) of a structural component under load.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.fatigue",
+  "field": "engineering",
+  "term": "Fatigue",
+  "subfield": "failure",
+  "aliases": [
+   "metal fatigue",
+   "cyclic loading failure",
+   "breaks after many cycles",
+   "cracks over time from vibration",
+   "repeated loading",
+   "fatigue life"
+  ],
+  "plain": "A part cracks after being loaded and unloaded many times, even if each load is small.",
+  "technical": "The initiation and growth of cracks in a material due to cyclic loading.",
+  "use_when": "The load repeats: vibration, rotation, or many uses.",
+  "not_when": "It is one big load applied once (check yield strength).",
+  "example": "Estimate fatigue life of the shaft at 10 million cycles.",
+  "applies_to": "Shafts, springs, vibrating parts.",
+  "related": [
+   "eng.stress-concentration",
+   "eng.yield-strength",
+   "eng.harmonic-response"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.yield-strength",
+    "difference": "Fatigue comes from many repeated loads; yielding is from one load above the yield strength."
+   }
+  ],
+  "source_title": "Fatigue (material) (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Fatigue_of_materials",
+  "source_note": "Fatigue is the initiation and propagation of cracks in a material due to cyclic loading.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.stress-concentration",
+  "field": "engineering",
+  "term": "Stress concentration",
+  "subfield": "stress analysis",
+  "aliases": [
+   "stress raiser",
+   "stress riser",
+   "hot spot",
+   "sharp corner stress",
+   "stress at the hole",
+   "kt factor"
+  ],
+  "plain": "A spot, like a sharp corner or a hole, where stress is much higher than around it.",
+  "technical": "A location in an object where the stress is significantly greater than in the surrounding region.",
+  "use_when": "Peak stress sits at a corner, hole, notch or fillet.",
+  "not_when": "You mean an artificial peak from a bad mesh or a point load (check mesh convergence first).",
+  "example": "Add a 3 mm fillet to reduce the stress concentration at the corner.",
+  "applies_to": "Fillets, holes, notches.",
+  "related": [
+   "eng.mesh-convergence",
+   "eng.fatigue"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.mesh-convergence",
+    "difference": "A stress concentration is a real peak from geometry; a peak that keeps rising as you refine the mesh needs a convergence check."
+   }
+  ],
+  "source_title": "Stress concentration (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Stress_concentration_factor",
+  "source_note": "A location in an object where the stress is significantly greater than the surrounding region.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.modal-analysis",
+  "field": "engineering",
+  "term": "Modal analysis",
+  "subfield": "analysis types",
+  "aliases": [
+   "modal",
+   "mode shapes",
+   "natural modes",
+   "find natural frequencies",
+   "how it vibrates on its own",
+   "free vibration analysis"
+  ],
+  "plain": "Finding the frequencies a part naturally vibrates at, and the shapes it vibrates in.",
+  "technical": "Determining the natural mode shapes and frequencies of a structure during free vibration, commonly with FEM.",
+  "use_when": "You need to know where the part's natural frequencies are, for example to keep them away from a motor's speed.",
+  "not_when": "You want the actual response amplitude to a given vibrating load (that is harmonic response).",
+  "example": "Run a modal analysis for the first 6 modes.",
+  "applies_to": "Vibration checks, motors, rotating machinery.",
+  "related": [
+   "eng.natural-frequency",
+   "eng.harmonic-response",
+   "eng.resonance"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.harmonic-response",
+    "difference": "Modal analysis finds natural frequencies with no load; harmonic response gives the response to a specific oscillating load."
+   }
+  ],
+  "source_title": "Modal analysis using FEM (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Modal_analysis_using_FEM",
+  "source_note": "Determine the natural mode shapes and frequencies of an object or structure during free vibration.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.natural-frequency",
+  "field": "engineering",
+  "term": "Natural frequency",
+  "subfield": "vibration",
+  "aliases": [
+   "resonant frequency",
+   "eigenfrequency",
+   "fundamental frequency",
+   "the frequency it likes to vibrate at",
+   "frequency it rings at",
+   "first mode frequency"
+  ],
+  "plain": "The rate at which something vibrates on its own when disturbed.",
+  "technical": "The rate at which an oscillatory system tends to oscillate in the absence of a disturbance.",
+  "use_when": "You are talking about a property of the part itself.",
+  "not_when": "You mean the large build-up when a load matches that frequency (that is resonance).",
+  "example": "Keep the first natural frequency above 200 Hz.",
+  "applies_to": "Vibration, structures, mounts.",
+  "related": [
+   "eng.resonance",
+   "eng.modal-analysis"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.resonance",
+    "difference": "Natural frequency is a property of the part; resonance is what happens when a load drives it at that frequency."
+   }
+  ],
+  "source_title": "Natural frequency (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Natural_frequency",
+  "source_note": "The rate at which an oscillatory system tends to oscillate in the absence of disturbance.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.resonance",
+  "field": "engineering",
+  "term": "Resonance",
+  "subfield": "vibration",
+  "aliases": [
+   "resonating",
+   "vibrations get huge",
+   "shakes violently at one speed",
+   "amplitude builds up",
+   "forced at natural frequency",
+   "buzzes at certain rpm"
+  ],
+  "plain": "When a vibrating load matches a part's natural frequency, the shaking grows much larger.",
+  "technical": "When the forcing frequency equals the natural frequency, the vibration amplitude increases many times over.",
+  "use_when": "Something shakes badly at one particular speed or frequency.",
+  "not_when": "You only need the frequencies themselves (that is natural frequency or modal analysis).",
+  "example": "Avoid resonance: the motor runs at 50 Hz and the first mode is at 52 Hz.",
+  "applies_to": "Motors, fans, mounts, rotating parts.",
+  "related": [
+   "eng.natural-frequency",
+   "eng.harmonic-response"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.natural-frequency",
+    "difference": "Resonance is the amplified response; natural frequency is the frequency where it can happen."
+   }
+  ],
+  "source_title": "Natural frequency (Wikipedia)",
+  "source_url": "https://en.wikipedia.org/wiki/Natural_frequency",
+  "source_note": "If the forced frequency is equal to the natural frequency, the vibrations' amplitude increases manyfold.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.harmonic-response",
+  "field": "engineering",
+  "term": "Harmonic response analysis",
+  "subfield": "analysis types",
+  "aliases": [
+   "harmonic analysis",
+   "frequency response",
+   "forced vibration analysis",
+   "response to a vibrating load",
+   "sinusoidal load response",
+   "harmonic response"
+  ],
+  "plain": "Checking how much a part shakes, and how stressed it gets, under a steady vibrating load over a range of frequencies.",
+  "technical": "An analysis that finds the steady-state response of a linear structure to loads that vary sinusoidally with time.",
+  "use_when": "You know the vibrating load, like a motor at a given speed, and want amplitude or stress.",
+  "not_when": "You only need where the natural frequencies are (that is modal analysis).",
+  "example": "Run a harmonic response from 0 to 300 Hz with the motor force at the mount.",
+  "applies_to": "Motors, fans, vibration isolation.",
+  "related": [
+   "eng.modal-analysis",
+   "eng.resonance",
+   "eng.fatigue"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.modal-analysis",
+    "difference": "Harmonic response needs a load and gives amplitudes; modal analysis needs no load and gives natural frequencies."
+   }
+  ],
+  "source_title": "Harmonic Response Analysis (Ansys Mechanical User's Guide)",
+  "source_url": "https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_sim/ds_harmonic_analysis_type.html",
+  "source_note": "Harmonic response analyses are used to determine the steady-state response of a linear structure.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.mesh-convergence",
+  "field": "engineering",
+  "term": "Mesh convergence",
+  "subfield": "simulation quality",
+  "aliases": [
+   "mesh independence",
+   "mesh refinement study",
+   "convergence study",
+   "results change with mesh",
+   "refine the mesh until it stops changing",
+   "mesh sensitivity"
+  ],
+  "plain": "Make the mesh finer until the results stop changing much, so you can trust them.",
+  "technical": "The state where further mesh refinement changes results only slightly (around 1 to 2 percent), showing the result is accurate.",
+  "use_when": "You need to trust a stress number, or it keeps changing when the mesh changes.",
+  "not_when": "You mean how the part is held and loaded (that is boundary conditions).",
+  "example": "Refine the mesh at the fillet until peak stress changes by less than 2 percent.",
+  "applies_to": "Any FEA result you report.",
+  "related": [
+   "eng.stress-concentration",
+   "eng.boundary-conditions"
+  ],
+  "not_to_confuse_with": [],
+  "source_title": "Mesh convergence (Autodesk Fusion help)",
+  "source_url": "https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-MESH-CONVERGENCE.htm",
+  "source_note": "When refining the mesh barely changes the stress results (about 1 to 2 percent), you have achieved mesh or results convergence.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.boundary-conditions",
+  "field": "engineering",
+  "term": "Boundary conditions",
+  "subfield": "setup",
+  "aliases": [
+   "bcs",
+   "constraints",
+   "supports",
+   "fixed support",
+   "how the part is held",
+   "where it is bolted down"
+  ],
+  "plain": "How the part is held in place in the simulation: where it is fixed or supported.",
+  "technical": "Constraints that simulate how a structure is supported in space, without adding stiffness it would not have in use.",
+  "use_when": "You are setting up where and how the part is held.",
+  "not_when": "You mean the forces, motion or heat applied (those are loads).",
+  "example": "Use a fixed support on the 4 bolt holes.",
+  "applies_to": "Any FEA setup.",
+  "related": [
+   "eng.loads",
+   "eng.mesh-convergence"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.loads",
+    "difference": "Boundary conditions hold the part; loads push, pull, move or heat it."
+   }
+  ],
+  "source_title": "Overview of loads and constraints in Nastran (Autodesk)",
+  "source_url": "https://www.autodesk.com/learn/ondemand/module/apply-different-types-of-loads-and-constraints-in-FEA/unit/7g3N33rvpjByQ4bDeESg3",
+  "source_note": "Constraints are used to simulate the boundary conditions of a model.",
+  "verified": false,
+  "verified_on": null
+ },
+ {
+  "id": "eng.loads",
+  "field": "engineering",
+  "term": "Loads",
+  "subfield": "setup",
+  "aliases": [
+   "load",
+   "applied force",
+   "forces on the part",
+   "pressure load",
+   "what pushes on it",
+   "load case"
+  ],
+  "plain": "The forces, motion or temperature applied to the part in the simulation.",
+  "technical": "Inputs that simulate the forces, motion or temperature the geometry must withstand; which types apply depends on the analysis.",
+  "use_when": "You are describing what acts on the part.",
+  "not_when": "You mean how the part is fixed or supported (that is boundary conditions).",
+  "example": "Apply a 200 N downward load on the top face.",
+  "applies_to": "Any FEA setup.",
+  "related": [
+   "eng.boundary-conditions"
+  ],
+  "not_to_confuse_with": [
+   {
+    "id": "eng.boundary-conditions",
+    "difference": "Loads act on the part; boundary conditions hold it."
+   }
+  ],
+  "source_title": "Overview of loads and constraints in Nastran (Autodesk)",
+  "source_url": "https://www.autodesk.com/learn/ondemand/module/apply-different-types-of-loads-and-constraints-in-FEA/unit/7g3N33rvpjByQ4bDeESg3",
+  "source_note": "Loads simulate the forces, motion, temperature that a geometry is expected to withstand.",
+  "verified": false,
+  "verified_on": null
+ }
+]

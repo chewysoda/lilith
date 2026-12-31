@@ -42,6 +42,8 @@
     <symbol id="i-cap" viewBox="0 0 24 24"><path d="M21.4 10.9a1 1 0 0 0 0-1.8L12.8 5.2a2 2 0 0 0-1.6 0L2.6 9.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0zM22 10v6M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></symbol>
     <symbol id="i-quiz" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-12.5 7.4L3 21l2.1-5.5A8.5 8.5 0 1 1 21 11.5Z"/><path d="M10 9.3a2.2 2.2 0 0 1 4.2.9c0 1.5-2.2 2-2.2 2M12 15.3h.01"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/></symbol>
+    <symbol id="i-translate" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
     <symbol id="i-spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
   </defs>
 </svg>
@@ -69,6 +71,7 @@
       <button id="studyChip" class="pill study" hidden></button>
       <div class="grow"></div>
       <button id="searchBtn" class="pill" title="search the web, images and your own chats, notes, cards and maps (Ctrl K)"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="lbl">search</span> <kbd>Ctrl K</kbd></button>
+      <button id="jxBtn" class="pill" title="turn plain words into a precise prompt with the right technical terms (Ctrl J)"><svg class="i" aria-hidden="true"><use href="#i-translate"/></svg><span class="lbl">translate</span> <kbd>Ctrl J</kbd></button>
       <button id="pomo" class="pill" title="click: start / pause · right-click: reset"><svg class="i" id="pomoIcon" aria-hidden="true"><use href="#i-timer"/></svg><span id="pomoTime">25:00</span></button>
       <button id="doneBtn" class="pill done" title="export this chat as a PDF study pack (Ctrl Shift E)"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg><span class="lbl keep">export PDF</span></button>
       <button id="focusBtn" class="icon" title="focus mode: hide the side panels (Ctrl .)" aria-label="focus mode"><svg class="i" aria-hidden="true"><use href="#i-focus"/></svg></button>
@@ -242,6 +245,39 @@
   </div>
 </div>
 
+<div id="jxView" hidden>
+  <div class="sv-box jx-box" role="dialog" aria-label="jargon translator">
+    <div class="sv-head jx-head">
+      <h2 class="jx-title">jargon translator</h2>
+      <div id="jxMode" class="seg" title="Tab switches">
+        <button data-m="translate">plain words → prompt</button>
+        <button data-m="reverse">technical text → plain words</button>
+      </div>
+      <div class="grow"></div>
+      <span id="jxStatus" class="jx-status"></span>
+      <button id="jxClose" class="icon" aria-label="close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="jxFields" class="seg jx-fields"></div>
+    <div class="jx-body">
+      <div class="jx-left">
+        <textarea id="jxInput" rows="6" spellcheck="true" placeholder="say it how you'd say it to a friend, e.g. when the hit lands everything should freeze for a split second so it feels heavy"></textarea>
+        <div class="jx-row">
+          <button id="jxGo" class="primary" title="Ctrl Enter">translate</button>
+          <button id="jxProfileBtn" class="ghost" title="things that are always true for this field, like your engine or material">my defaults</button>
+          <button id="jxHistBtn" class="ghost">history</button>
+          <div class="grow"></div>
+          <label class="jx-model" title="the Ollama model that picks terms and writes the task">model <select id="jxModel"></select></label>
+        </div>
+        <div id="jxAsk" hidden></div>
+        <div id="jxProfile" hidden></div>
+        <div id="jxHist" hidden></div>
+      </div>
+      <div id="jxOut" class="jx-out"></div>
+    </div>
+    <div class="sv-foot"><kbd>Ctrl Enter</kbd> translate · <kbd>Tab</kbd> in an empty box switches mode · terms come only from your checked glossary · <kbd>Esc</kbd> close</div>
+  </div>
+</div>
+
 <dialog id="askDlg">
   <form method="dialog">
     <h2 id="askTitle"></h2>
@@ -282,6 +318,7 @@
       <tr><td><kbd>Ctrl M</kbd></td><td>pick a model</td></tr>
       <tr><td><kbd>Ctrl B</kbd></td><td>study tools</td></tr>
       <tr><td><kbd>Ctrl .</kbd></td><td>focus mode (hide the side panels)</td></tr>
+      <tr><td><kbd>Ctrl J</kbd></td><td>jargon translator: plain words in, a precise prompt with the right terms out</td></tr>
       <tr><td><kbd>Ctrl K</kbd></td><td>search the web, images, or your chats, notes, cards and maps</td></tr>
       <tr><td><kbd>Ctrl Shift M</kbd></td><td>mind map of this chat</td></tr>
       <tr><td><kbd>E</kbd> <kbd>Enter</kbd> <kbd>←↑→↓</kbd></td><td>in a mind map: expand a node with AI · explain it · move around</td></tr>
