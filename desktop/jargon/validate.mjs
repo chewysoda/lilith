@@ -1,7 +1,7 @@
 // validate.mjs: check the model's Task paragraph against what it was given. It flags, it never rewrites:
 // - technical-looking words that are neither in the request, the facts, nor the glossary entries in use
 // - numbers that are not in the request, the profile or the answers
-import { words, numbers, norm } from './text.mjs'
+import { words, numbers } from './text.mjs'
 
 const techy = w => /\d/.test(w) || /[+#]/.test(w) || /^[A-Z]{2,}s?$/.test(w) || /[a-z][A-Z]/.test(w) || (w.includes('-') && w.length > 4) || /\.[a-z]/i.test(w)
 
@@ -10,7 +10,6 @@ export function validateTask(task, { request, facts = [], entries = [], fieldEnt
   const source = [request, ...facts].join(' ')
   const known = new Set(words(source))
   for (const e of [...entries, ...fieldEntries]) for (const a of [e.term, ...e.aliases]) for (const w of words(a)) known.add(w)
-  const knownNorm = norm(source)
   const seen = new Set()
   // capitalised words mid-sentence are names (Unity, ANSYS) or invented terms; check them too
   const raw = String(task).match(/[\p{L}\p{N}][\p{L}\p{N}.+#-]*/gu) || []

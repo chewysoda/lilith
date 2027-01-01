@@ -205,7 +205,7 @@ The tabs sit in the top border of the chat box. **Tab 1 is always Claude** (gold
 - **Code blocks are syntax-coloured** in every tab: JS/TS, Python, shell, PowerShell, Rust, Go, C-family, CSS, HTML, YAML/TOML, SQL, Lua, Ruby. ` ```diff ` blocks get red and green rows. Markdown tables are lined up in columns.
 - **Every Claude Code command works:** `/compact`, `/context`, `/cost`, `/init`, `/review`, your skills and plugin commands. Tab completes them and the hint line lists them. Lilith's own command wins a name clash, and `//name` forces Claude Code's version (`//model`, `//help`, `//usage`). `/clear` is the same as `/new`. The four terminal-only ones (`/doctor`, `/color`, `/focus`, `/reload-plugins`) say so instead of failing.
 - **Compaction is shown:** when the context gets compacted, by `/compact` or on its own, the reply says `⇣ context compacted · 34.4k → 11.9k tokens`.
-- **`/perm` sets what Claude may do without asking:** `bypass` (the default, no questions), `edits`, `plan` or `ask`. In `edits` and `ask`, anything refused is listed under the reply. The current mode is shown in the side panel. Your tabs are remembered. With "open last chat on start" turned on, each tab reopens its chat too.
+- **`/perm` sets what Claude may do without asking:** `ask` (the default: it can search the web, but edits and commands are refused), `edits`, `plan` or `bypass` (no questions; a web page could trick it into running something). In `edits` and `ask`, anything refused is listed under the reply. The current mode is shown in the side panel. Your tabs are remembered. With "open last chat on start" turned on, each tab reopens its chat too.
 
 ### Sending and stopping
 
@@ -231,7 +231,7 @@ The tabs sit in the top border of the chat box. **Tab 1 is always Claude** (gold
 | Ctrl+Z, Ctrl+_ | Undo in the input (a burst of typing is one step) |
 | ↑ ↓ | Previous / next sent message (or a queued one); lines of a multi-line message |
 | Tab | Complete a `/command` or an `@path` |
-| Shift+Tab | Claude tab: cycle the permission mode (bypass → accept edits → plan → ask), shown on the hint line |
+| Shift+Tab | Claude tab: cycle the permission mode (ask → accept edits → plan → bypass), shown on the hint line |
 
 ### Scrolling and display
 
@@ -655,7 +655,11 @@ The test set (`desktop\jargon\eval\cases.json`) has about 15 cases per field, in
 
 | File | What it is |
 |---|---|
-| `app.mjs` | The whole app (one file, no dependencies) |
+| `app.mjs`, `tui/` | The terminal app: `app.mjs` starts it, `tui/` has one file per part (tabs, commands, panels, drawing…) |
+| `desktop/server.mjs`, `desktop/server/` | The desktop app's local server, one file per part |
+| `desktop/public/app.js`, `desktop/public/js/` | The desktop window's page, one file per part |
+| `webcore.mjs` | Web helpers and the private-address check, shared by both apps |
+| `test/` | Tests: `npm run check` runs them and the linter |
 | `lilith.cmd` | Launcher. Opens a maximized Windows Terminal window, or runs in place if Windows Terminal isn't installed. |
 | `her.json` | Her pixel art: 64 × 115 cells, 6 colours |
 | `her.mjs` | Her animations (sunburst, eyes, mouth, tears, sheen, glitches) |

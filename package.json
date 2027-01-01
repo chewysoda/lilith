@@ -5,7 +5,10 @@
   "type": "module",
   "devDependencies": {
     "@electron/packager": "^20.3.1",
-    "electron": "^45.5.0"
+    "@eslint/js": "^10.0.1",
+    "electron": "^45.5.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
   },
   "main": "desktop/electron/main.mjs",
   "scripts": {
@@ -14,9 +17,17 @@
     "build:app:shortcut": "node desktop/electron/build.mjs --shortcut",
     "web": "node desktop/server.mjs --open",
     "test:jargon": "node --test desktop/jargon/test/*.test.mjs",
-    "eval:jargon": "node desktop/jargon/eval/run.mjs"
+    "eval:jargon": "node desktop/jargon/eval/run.mjs",
+    "test": "node --test \"test/*.test.mjs\" \"desktop/jargon/test/*.test.mjs\"",
+    "lint": "eslint .",
+    "check": "npm run lint && npm test"
   },
   "dependencies": {
     "kokoro-js": "^1.2.1"
+  },
+  "overrides": {
+    "glob": "^15.0.21",
+    "sharp": "^0.35.6",
+    "tar": "^8.2.4"
   }
 }

@@ -97,7 +97,6 @@ export function createJargon({ dataDir, llm = null, embed = null, models = async
     const picked = sel.terms.map(t => ({ id: t.id, matched_text: t.matched_text, why: t.why, alt: t.alt }))
 
     // 4. close calls: ask, don't guess
-    const byCand = new Map(found.candidates.map(c => [c.id, c]))
     let terms = sel.terms.map(t => ({ ...t, entry: glossary.byId.get(t.id) }))
     for (const call of closeCalls(sel, found.candidates)) {
       const a = answers.terms?.[call.id]

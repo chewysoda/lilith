@@ -2,7 +2,7 @@
 // Three signals, each ranks the field's entries: alias match (fuzzy, word-aligned), BM25 over the entry's words,
 // and meaning (embedding cosine) when an embedding model is installed. Ranks merge with reciprocal rank fusion.
 // An entry is only a candidate if at least one signal has real evidence for it; with none, the result is "no match".
-import { terms, words, stem, phraseMatch, partialRatio, levenshtein, bm25, cosine } from './text.mjs'
+import { terms, words, stem, phraseMatch, levenshtein, bm25, cosine } from './text.mjs'
 import { FIELDS } from './glossary.mjs'
 
 export const LIMITS = {
